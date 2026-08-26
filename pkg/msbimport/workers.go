@@ -8,10 +8,14 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-// webmWorkerQueue serializes animated conversion setup. Unlike the former ants
-// pool, it reports FIFO positions so work waiting before heavyQueue never looks
-// like it has already started converting.
-var webmWorkerQueue = &converterQueue{name: "webm conversion worker", capacity: 1}
+// webmWorkerQueue limits animated conversion setup and reports FIFO positions
+// so work waiting before heavyQueue never looks like it has already started
+// converting. Keep the local tuning knob used by the high-performance Compose
+// deployment; the upstream default remains serial setup when it is unset.
+var webmWorkerQueue = &converterQueue{
+	name:     "webm conversion worker",
+	capacity: converterEnvInt("MSB_WEBM_WORKER_CONCURRENCY", 1),
+}
 
 // wConvertWebm runs one animated conversion after its dispatch slot is granted.
 // The encoder itself remains separately serialized by heavyQueue.
