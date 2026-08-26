@@ -37,10 +37,10 @@ func FFToWebmTGVideoContextWithStatus(ctx context.Context, f string, isCustomEmo
 		return "", err
 	}
 
-	// ffmpeg cannot decode animated WebP directly. Route those through the
-	// lower-memory WebP pipeline instead of materializing a large APNG first.
+	// Animated WebP gets its own encode path: a finer bitrate ladder and fps
+	// resampling for the variable frame delays these sources carry.
 	if !strings.HasSuffix(f, ".apng") && isAnimatedWebp(f) {
-		log.Debugln("FFToWebmTGVideo: animated WebP detected, using streaming/frame-sequence pipeline.")
+		log.Debugln("FFToWebmTGVideo: animated WebP detected, using the WebP encode path.")
 		return animatedWebpToWebmTGVideoContext(ctx, f, isCustomEmoji, status)
 	}
 
@@ -92,7 +92,10 @@ func FFToWebmTGVideoContextWithStatus(ctx context.Context, f string, isCustomEmo
 			args = append(args, []string{"-to", duration, "-an", "-y", pathOut}...)
 			// Acquire the slot before starting the timeout so queue wait
 			// doesn't eat into the encode budget.
-			releaseFFmpeg := acquireFFmpegSlot()
+			releaseFFmpeg, slotErr := acquireFFmpegSlot(ctx, status)
+			if slotErr != nil {
+				return "", slotErr
+			}
 			runCtx, cancel := context.WithTimeout(ctx, convertCommandTimeout())
 			out, err := niceLimitedCombinedOutput(runCtx, bin, args...)
 			releaseFFmpeg()
@@ -156,7 +159,7 @@ func FFToWebmSafeContext(ctx context.Context, f string, isCustomEmoji bool) (str
 		return "", err
 	}
 	if !strings.HasSuffix(f, ".apng") && isAnimatedWebp(f) {
-		log.Debugln("FFToWebmSafe: animated WebP detected, using safe streaming/frame-sequence pipeline.")
+		log.Debugln("FFToWebmSafe: animated WebP detected, using the safe WebP encode path.")
 		return animatedWebpToWebmTGVideoSafeContext(ctx, f, isCustomEmoji, nil)
 	}
 
@@ -173,7 +176,10 @@ func FFToWebmSafeContext(ctx context.Context, f string, isCustomEmoji bool) (str
 		"-c:v", "libvpx-vp9", "-cpu-used", "5", "-lag-in-frames", "0", "-tile-columns", "0", "-tile-rows", "0", "-auto-alt-ref", "0", "-minrate", "50k", "-b:v", "200k", "-maxrate", "300k",
 		"-to", telegramVideoSafeDurationArg, "-r", "30", "-an", "-y", pathOut)
 
-	releaseFFmpeg := acquireFFmpegSlot()
+	releaseFFmpeg, slotErr := acquireFFmpegSlot(ctx, nil)
+	if slotErr != nil {
+		return "", slotErr
+	}
 	runCtx, cancel := context.WithTimeout(ctx, convertCommandTimeout())
 	defer cancel()
 	out, err := niceLimitedCombinedOutput(runCtx, bin, args...)
@@ -249,7 +255,10 @@ func ffToGifWithProfile(decoder []string, f string, pathOut string, palettePath 
 		"-vf", paletteFilter,
 		"-y", palettePath)
 
-	releaseFFmpeg := acquireFFmpegSlot()
+	releaseFFmpeg, slotErr := acquireFFmpegSlot(context.Background(), nil)
+	if slotErr != nil {
+		return slotErr
+	}
 	ctx1, cancel1 := context.WithTimeout(context.Background(), timeout)
 	out, err := niceLimitedCombinedOutput(ctx1, bin, args1...)
 	releaseFFmpeg()
@@ -271,7 +280,10 @@ func ffToGifWithProfile(decoder []string, f string, pathOut string, palettePath 
 		"-gifflags", "-transdiff", "-gifflags", "-offsetting",
 		"-y", pathOut)
 
-	releaseFFmpeg = acquireFFmpegSlot()
+	releaseFFmpeg, slotErr = acquireFFmpegSlot(context.Background(), nil)
+	if slotErr != nil {
+		return slotErr
+	}
 	ctx2, cancel2 := context.WithTimeout(context.Background(), timeout)
 	out, err = niceLimitedCombinedOutput(ctx2, bin, args2...)
 	releaseFFmpeg()
@@ -334,7 +346,10 @@ func FFToAnimatedWebpWA(f string) error {
 			"-quality", quality, "-loop", "0", "-pix_fmt", "yuva420p",
 			"-an", "-y", pathOut)
 
-		releaseFFmpeg := acquireFFmpegSlot()
+		releaseFFmpeg, slotErr := acquireFFmpegSlot(context.Background(), nil)
+		if slotErr != nil {
+			return slotErr
+		}
 		runCtx, cancel := context.WithTimeout(context.Background(), convertCommandTimeout())
 		out, err := niceLimitedCombinedOutput(runCtx, bin, args...)
 		releaseFFmpeg()

@@ -1,6 +1,7 @@
 package msbimport
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strconv"
@@ -17,7 +18,10 @@ const (
 
 // Replaces tgs to gif.
 func RlottieToGIF(f string) (string, error) {
-	release := acquireLottieGIFSlot()
+	release, err := acquireLottieGIFSlot(context.Background(), nil)
+	if err != nil {
+		return "", err
+	}
 	defer release()
 
 	backend := strings.ToLower(strings.TrimSpace(os.Getenv("MSB_TGS_GIF_BACKEND")))

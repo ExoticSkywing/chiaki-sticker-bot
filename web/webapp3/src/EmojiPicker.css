@@ -1,0 +1,173 @@
+.EmojiPicker-Overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.4);
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    z-index: 1000;
+    box-sizing: border-box;
+    animation: EmojiPickerOverlayIn 180ms ease-out both;
+}
+
+.EmojiPicker-Overlay.closing {
+    animation: EmojiPickerOverlayOut 180ms ease-in both;
+}
+
+.EmojiPicker-Panel {
+    width: 100%;
+    max-width: 480px;
+    height: min(
+        80vh,
+        calc(
+            var(--tg-viewport-stable-height, 100vh) - var(--main-button-height, 56px) - var(--main-button-gap, 12px) - var(--main-button-gap, 12px) - env(safe-area-inset-bottom, 0px)
+        )
+    );
+    background: var(--tg-theme-bg-color, #ffffff);
+    border-radius: 12px 12px 0 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    animation: EmojiPickerPanelIn 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+    will-change: transform;
+}
+
+.EmojiPicker-Overlay.closing .EmojiPicker-Panel {
+    animation: EmojiPickerPanelOut 180ms ease-in both;
+}
+
+@keyframes EmojiPickerOverlayIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@keyframes EmojiPickerOverlayOut {
+    from { opacity: 1; }
+    to { opacity: 0; }
+}
+
+@keyframes EmojiPickerPanelIn {
+    from { transform: translateY(100%); }
+    to { transform: translateY(0); }
+}
+
+@keyframes EmojiPickerPanelOut {
+    from { transform: translateY(0); }
+    to { transform: translateY(100%); }
+}
+
+.EmojiPicker-Header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 14px;
+    font-size: 14px;
+    color: var(--tg-theme-hint-color, #a8a8a8);
+    border-bottom: 1px solid rgba(128, 128, 128, 0.2);
+}
+
+.EmojiPicker-Panel button.EmojiPicker-Close {
+    display: inline-block;
+    width: auto;
+    margin: 0;
+    padding: 4px 8px;
+    background: none;
+    color: var(--tg-theme-hint-color, #a8a8a8);
+    font-size: 16px;
+}
+
+.EmojiPicker-Preview {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px;
+    border-bottom: 1px solid rgba(128, 128, 128, 0.2);
+}
+
+.EmojiPicker-PreviewThumb {
+    display: block;
+    flex: 0 0 auto;
+    width: 40px;
+    height: 40px;
+    margin: 0;
+    object-fit: contain;
+}
+
+.EmojiPicker-PreviewEmoji {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 20px;
+    line-height: 1.4;
+    overflow-wrap: break-word;
+    color: var(--tg-theme-text-color, #222222);
+}
+
+.EmojiPicker-Grid {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    grid-auto-rows: min-content;
+    gap: 4px;
+    padding: 10px;
+    overflow-y: auto;
+    /* flex-basis 0 + min-height 0 lets this shrink below its content's
+       natural height on short screens, so the footer buttons stay visible
+       instead of being pushed past the panel's max-height and clipped. */
+    flex: 1 1 0%;
+    min-height: 0;
+}
+
+.EmojiPicker-Panel button.EmojiPicker-Item {
+    display: block;
+    width: 100%;
+    margin: 0;
+    padding: 6px 0;
+    background: none;
+    font-size: 22px;
+    line-height: 1.4;
+    border-radius: 6px;
+}
+
+.EmojiPicker-Panel button.EmojiPicker-Item:active {
+    background: rgba(128, 128, 128, 0.2);
+}
+
+.EmojiPicker-Tabs {
+    display: flex;
+    border-top: 1px solid rgba(128, 128, 128, 0.2);
+    border-bottom: 1px solid rgba(128, 128, 128, 0.2);
+}
+
+.EmojiPicker-Panel button.EmojiPicker-Tab {
+    display: block;
+    flex: 1 1 auto;
+    width: auto;
+    margin: 0;
+    padding: 8px 0;
+    background: none;
+    font-size: 18px;
+    border-radius: 0;
+    opacity: 0.5;
+}
+
+.EmojiPicker-Panel button.EmojiPicker-Tab.active {
+    opacity: 1;
+    box-shadow: inset 0 -2px 0 var(--tg-theme-link-color, #2678b6);
+}
+
+.EmojiPicker-Footer {
+    display: flex;
+    gap: 8px;
+    padding: 10px;
+}
+
+.EmojiPicker-Panel button.EmojiPicker-DoneBtn,
+.EmojiPicker-Panel button.EmojiPicker-ClearBtn {
+    flex: 1 1 0;
+    width: auto;
+    margin: 0;
+}
+
+.EmojiPicker-Panel button.EmojiPicker-ClearBtn {
+    background-color: var(--tg-theme-secondary-bg-color, #e5e5e5);
+    color: var(--tg-theme-text-color, #222222);
+}

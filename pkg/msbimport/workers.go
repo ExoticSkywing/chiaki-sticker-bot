@@ -2,29 +2,21 @@ package msbimport
 
 import (
 	"context"
-	"os"
-	"strconv"
+	"path/filepath"
+	"time"
 
-	"github.com/panjf2000/ants/v2"
 	log "github.com/sirupsen/logrus"
 )
 
-// Workers pool for converting webm
-var wpConvertWebm, _ = ants.NewPoolWithFunc(webmWorkerConcurrency(), wConvertWebm)
+// webmWorkerQueue serializes animated conversion setup. Unlike the former ants
+// pool, it reports FIFO positions so work waiting before heavyQueue never looks
+// like it has already started converting.
+var webmWorkerQueue = &converterQueue{name: "webm conversion worker", capacity: 1}
 
-func webmWorkerConcurrency() int {
-	concurrency := 1
-	if value, err := strconv.Atoi(os.Getenv("MSB_WEBM_WORKER_CONCURRENCY")); err == nil && value > 0 {
-		concurrency = value
-	}
-	return concurrency
-}
-
-// Accepts *LineFile
-func wConvertWebm(i interface{}) {
-	lf := i.(*LineFile)
+// wConvertWebm runs one animated conversion after its dispatch slot is granted.
+// The encoder itself remains separately serialized by heavyQueue.
+func wConvertWebm(lf *LineFile) {
 	defer lf.Wg.Done()
-	log.Debugln("Converting in pool for:", lf)
 
 	var err error
 	ctx := lf.Ctx
@@ -37,9 +29,22 @@ func wConvertWebm(i interface{}) {
 		return
 	default:
 	}
-	lf.ConvertedFile, err = FFToWebmTGVideoContextWithStatus(ctx, lf.OriginalFile, lf.ConvertToEmoji, lf.Status)
+	release, err := webmWorkerQueue.acquire(ctx, lf.Status)
 	if err != nil {
 		lf.CError = err
+		return
 	}
-	log.Debugln("convert OK: ", lf.ConvertedFile)
+	defer release()
+
+	// Info level: production logs run at info, so a stuck encode must be visible.
+	log.Infof("convert: webm start %s", filepath.Base(lf.OriginalFile))
+	started := time.Now()
+	lf.ConvertedFile, err = FFToWebmTGVideoContextWithStatus(ctx, lf.OriginalFile, lf.ConvertToEmoji, lf.Status)
+	elapsed := time.Since(started).Truncate(time.Millisecond)
+	if err != nil {
+		lf.CError = err
+		log.Warnf("convert: webm %s failed after %s: %v", filepath.Base(lf.OriginalFile), elapsed, err)
+		return
+	}
+	log.Infof("convert: webm done in %s -> %s", elapsed, filepath.Base(lf.ConvertedFile))
 }
