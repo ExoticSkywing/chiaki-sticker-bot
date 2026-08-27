@@ -88,19 +88,19 @@ properties.last_line_dedup_index = -1
 ## 3. 启动 Docker Compose
 
 ```bash
-docker compose up -d --build
+docker-compose -f docker-compose.yml up -d --build
 ```
 
 查看状态：
 
 ```bash
-docker compose ps
+docker-compose -f docker-compose.yml ps
 ```
 
 查看日志：
 
 ```bash
-docker compose logs -f
+docker-compose -f docker-compose.yml logs -f
 ```
 
 正常日志应包含：
