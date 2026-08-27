@@ -2,7 +2,9 @@ services:
   moe-sticker-bot:
     build: .
     ports:
-      - "8080:8080"
+      # The bundled nginx listens on 18080 in this fork. Map a conventional
+      # host port for bridge-network deployments.
+      - "8080:18080"
     env_file:
       - .env
     volumes:

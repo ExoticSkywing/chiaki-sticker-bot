@@ -39,9 +39,9 @@ Deployment docs:
 
 ## Portable Docker / Docker Compose deployment
 
-The included `Dockerfile` contains the build and runtime dependencies. It runs
-the bot, the WebApp, and nginx on port `8080`; persistent bot data lives in
-`/data`.
+The included `Dockerfile` contains the build and runtime dependencies. In this
+fork nginx listens on container port `18080`; the generic Compose file maps it
+to host port `8080`. Persistent bot data lives in `/data`.
 
 ```bash
 # 1. Configure the bot
@@ -62,7 +62,7 @@ To run without Compose:
 ```bash
 docker build -t moe-sticker-bot .
 docker run -d --name moe-sticker-bot \
-  -p 8080:8080 \
+  -p 8080:18080 \
   --env-file .env \
   -v moe-sticker-bot-data:/data \
   --restart unless-stopped \
