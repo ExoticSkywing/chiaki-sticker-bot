@@ -11,11 +11,11 @@
 * Manage sticker sets interactively via WebApp: add / move / remove / edit emoji.
 * Provides a CLI tool [msbimport](./pkg/msbimport) for downloading LINE/Kakao stickers.
 
-* 輕鬆匯入LINE/Kakao貼圖包到Telegram, 可以統一或分開指定emoji.
-* 使用任意格式的圖片和影片創建自己的貼圖包或表情貼.
-* 支援混合貼圖包（動態與靜態貼圖可放在同一個包內）。
-* 下載Telegram/LINE/Kakao貼圖包和GIF，自動轉換為常用格式。
-* 互動式WebApp管理貼圖包：新增/刪除/移動貼圖或修改Emoji。
+* 轻松将 LINE/Kakao 贴纸包导入 Telegram，可以统一或分别指定 Emoji。
+* 使用任意格式的图片和视频创建自己的贴纸包或表情贴。
+* 支持混合贴纸包（动态与静态贴纸可以放在同一个包内）。
+* 下载 Telegram/LINE/Kakao 贴纸包和 GIF，自动转换为常用格式。
+* 通过 WebApp 交互式管理贴纸集：新增、删除、移动贴纸或修改 Emoji。
 
 ---
 
@@ -140,6 +140,18 @@ fly secrets set \
 ```
 
 > Note: TiDB Cloud requires TLS. This fork has TLS enabled by default in the DB connection.
+
+### Database compatibility
+
+The optional database layer currently supports MySQL/MariaDB-compatible servers
+only. It uses the MySQL driver and SQL schema for sticker ownership, `/search`,
+and usage/event tracking; MongoDB cannot be selected by changing `DB_ADDR`.
+
+If `DB_ADDR` is left empty, LINE/Kakao downloads and imports, sticker creation,
+conversion, and the WebApp assets still work, but database-backed `/search` and
+the normal `/manage` ownership flow are unavailable. Install MariaDB/MySQL to
+use those features. The existing 宝塔 deployment guide and
+`scripts/init-db-schema.sh` target that setup.
 
 ### Optional: Enable WebApp (/manage with visual editor)
 

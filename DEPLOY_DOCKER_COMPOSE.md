@@ -10,8 +10,8 @@
 
 当前默认性能参数按这台服务器设置：
 
-- 2 vCPU
-- 约 11 GiB RAM
+- 4 vCPU
+- 约 7.7 GiB RAM（当前其他服务约占 3.7 GiB）
 - bot 容器内置 nginx 监听宿主机 `127.0.0.1:18080`
 
 ## 1. 准备 `.env`
@@ -213,17 +213,20 @@ curl -fsS "https://api.telegram.org/bot${BOT_TOKEN}/getMyCommands"
 `docker-compose.yml` 默认使用：
 
 ```dotenv
-GOMEMLIMIT=6GiB
-MSB_IMPORT_CONCURRENCY=3
+GOMEMLIMIT=3GiB
+MSB_IMPORT_CONCURRENCY=2
 MSB_FFMPEG_CONCURRENCY=2
 MSB_WEBM_WORKER_CONCURRENCY=2
-MSB_IM_MEMORY_LIMIT=1GiB
-MSB_IM_MAP_LIMIT=2GiB
-MSB_IM_OOM_MEMORY_LIMIT=512MiB
-MSB_IM_OOM_MAP_LIMIT=1GiB
+MSB_IM_MEMORY_LIMIT=512MiB
+MSB_IM_MAP_LIMIT=1GiB
+MSB_IM_OOM_MEMORY_LIMIT=256MiB
+MSB_IM_OOM_MAP_LIMIT=512MiB
 MSB_KAKAO_FAST_PIPE=1
 MSB_CONVERT_TIMEOUT_SECONDS=240
+MSB_CONVERT_QUEUE_TIMEOUT_SECONDS=600
 MSB_IMPORT_QUEUE_TIMEOUT_SECONDS=1800
+MSB_IM_CONCURRENCY=2
+MSB_IM_SHARE_HEAVY_SLOT=0
 MSB_TGS_GIF_BACKEND=auto
 MSB_TGS_GIF_WIDTH=512
 MSB_TGS_GIF_HEIGHT=512
@@ -232,15 +235,16 @@ MSB_TGS_GIF_QUALITY=90
 MSB_TGS_GIF_THREADS=2
 ```
 
-对这台 2 vCPU 服务器，建议先保持这套配置。
+对这台 4 vCPU / 7.7 GiB 服务器，建议先保持这套配置。它保留两路
+重型转换并发，同时给宿主机上的 MongoDB、宝塔和其它服务留出内存余量。
 
 如果 CPU 长期没跑满，可以优先尝试：
 
 ```dotenv
-MSB_IMPORT_CONCURRENCY=4
+MSB_IMPORT_CONCURRENCY=3
 ```
 
-不要一开始就把 `MSB_FFMPEG_CONCURRENCY` 拉太高。ffmpeg / ImageMagick / gifski 都是重 CPU 任务，2 核机器上重转码并发长期超过 `2` 通常会让单个任务变慢。
+不要一开始就把 `MSB_FFMPEG_CONCURRENCY` 拉太高。ffmpeg / ImageMagick / gifski 都是重 CPU 任务；在这台机器上长期超过 `2` 可能让其它服务和单个任务变慢。
 
 ## TGS -> GIF 转换后端
 
