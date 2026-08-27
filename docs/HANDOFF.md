@@ -9,27 +9,24 @@
 - 通过 WebApp 做可视化管理；
 - 可选使用 MySQL 记录和搜索贴纸数据。
 
-当前项目 fork 原始 `moe-sticker-bot`，早期目标偏低内存 Fly.io 部署；当前生产基线已调整为 Docker Compose + 宝塔面板部署。
+当前项目 fork 原始 `moe-sticker-bot`，早期目标偏低内存 Fly.io 部署；部署配置现以 `upstream/main` 的通用 Docker Compose 基线重新开始。
 
 ## 2. 当前阶段
 
 最近一个已验收阶段：
 
+- 重置部署模板至上游基线阶段
+- 交付包：`docs/phase-deliveries/2026-08-27-deployment-baseline-reset.md`
 - 合并上游上传与压缩包处理修复阶段
 - 交付包：`docs/phase-deliveries/2026-07-15-upstream-upload-pipeline-fixes.md`
 
-当前稳定基线：
+当前部署基线：
 
-- Docker Compose 运行 `chiaki-sticker-bot`；
-- `network_mode: host`；
-- 容器内部 nginx 监听宿主机 `127.0.0.1:18080`；
-- 宝塔反代 `/` 到 `http://127.0.0.1:18080`；
-- 公网域名：`https://stickerbot.tsmoe.com`；
-- Webhook：`https://stickerbot.tsmoe.com/webhook`；
-- WebApp：`https://stickerbot.tsmoe.com/webapp`；
-- 宿主机 MySQL：`127.0.0.1:3306`；
-- 当前数据库名：`stickerbot`；
-- 本地 MySQL 使用 `DB_TLS_CONFIG=false`；
+- `compose.yaml` 与 `.env.example` 均精确同步 `upstream/main`；
+- Docker Compose 桥接网络，端口映射 `8080:8080`；
+- `docker-compose.yml` 已删除；
+- 实际 `.env`（可能含 secrets）未修改；
+- webhook、WebApp、数据库等选项需在新的部署阶段按实际主机重新配置；
 - Telegram 命令菜单已注册；
 - `.tgs -> gif` 默认使用 `MSB_TGS_GIF_BACKEND=auto`，优先 lottie-converter + gifski，失败回退 rlottie-python；
 - Telegram bot 与 WebApp 面向用户的中文交互文案已切换为简体中文。
@@ -37,16 +34,16 @@
 - Telegram 上传媒体会保留或推断扩展名；ZIP 支持中文文件名并过滤无关文件；MP4、MOV、WebM 直接进入 ffmpeg 转换。
 - 上述上传修复与 TGS 透明 GIF 双线路并存，未替换 `MSB_TGS_GIF_BACKEND=auto` 的 lottie-converter/gifski 优先策略。
 
-更完整状态见：`DEPLOYMENT_STATUS.md`。
+旧宝塔 host-network 部署的历史记录见阶段交付包，不作为当前部署依据。
 
 ## 3. 目录结构速览
 
 ```text
-README.md                         项目入口和推荐部署入口
-DEPLOY_DOCKER_COMPOSE.md          Docker Compose + 宝塔部署手册
-DEPLOYMENT_STATUS.md              当前已验证部署状态
+README.md                         项目入口和通用部署说明
+DEPLOY_DOCKER_COMPOSE.md          已废止的宝塔部署手册（历史存档）
+DEPLOYMENT_STATUS.md              已废止的宝塔部署状态（历史存档）
 .env.example                      环境变量模板，不含真实 secrets
-docker-compose.yml                当前 Compose 部署定义
+compose.yaml                      当前 Compose 部署定义（与上游同步）
 start-bot.sh                      容器启动脚本
 scripts/init-db-schema.sh          数据库 schema 初始化脚本
 third_party/lottie-converter/       TGS 透明 GIF 新后端 vendored 源码
@@ -61,7 +58,8 @@ docs/decisions/                   长期决策，可选
 
 ## 4. 已完成阶段性交付包
 
-- `2026-07-03-docker-compose-bt-webapp-deployment.md`：完成 Docker Compose + 宝塔 + 本地 MySQL + WebApp 部署，建立当前稳定生产基线。
+- `2026-08-27-deployment-baseline-reset.md`：将部署模板重置为上游通用 Compose 基线，移除旧 host-network 定义。
+- `2026-07-03-docker-compose-bt-webapp-deployment.md`：历史上的 Docker Compose + 宝塔 + 本地 MySQL + WebApp 部署记录，已不再是当前基线。
 - `2026-07-07-db-schema-init-script.md`：新增幂等数据库 schema 初始化脚本，替代部署文档中的手写 SQL。
 - `2026-07-07-tgs-transparent-gif-backend.md`：新增 `.tgs -> gif` 双线路后端，优先 lottie-converter + gifski，解决官方 TGS 转 GIF 黑底问题。
 - `2026-07-08-user-facing-simplified-chinese.md`：将 Telegram bot 与 WebApp 用户交互中文文案从繁体切换为简体，保持功能逻辑不变。
@@ -98,8 +96,8 @@ docs/decisions/                   长期决策，可选
 
 新团队不需要一开始读完所有材料。建议顺序：
 
-1. 想了解当前生产状态：读 `DEPLOYMENT_STATUS.md`；
-2. 想复现部署：读 `DEPLOY_DOCKER_COMPOSE.md`；
-3. 想了解最近交付结果：读 `docs/phase-deliveries/2026-07-15-upstream-upload-pipeline-fixes.md`；
+1. 想了解当前干净部署基线：读 `README.md` 和 `compose.yaml`；
+2. 想了解本次重置结果：读 `docs/phase-deliveries/2026-08-27-deployment-baseline-reset.md`；
+3. 想查看旧宝塔部署历史：读 `DEPLOY_DOCKER_COMPOSE.md`、`DEPLOYMENT_STATUS.md` 或对应阶段交付包；
 4. 想了解框架契约：读 `docs/PROTOCOL.md`；
 5. 想继续开发：从 `cmd/moe-sticker-bot/main.go`、`core/init.go`、`core/webapp.go`、`pkg/msbimport/` 开始。

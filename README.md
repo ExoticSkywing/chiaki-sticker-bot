@@ -19,29 +19,13 @@
 
 ---
 
-## Recommended deployment: Docker Compose + 宝塔面板
+## Deployment
 
-For the current self-hosted server deployment, use Docker Compose with BT/宝塔 handling HTTPS and reverse proxy.
+### Docker / Docker Compose
 
-- Full WebApp support is enabled through `WEBAPP_URL=https://your-domain/webapp`.
-- Telegram webhook is served at `WEBHOOK_URL=https://your-domain/webhook`.
-- The container uses host networking and listens on `127.0.0.1:18080`.
-- BT/宝塔 should reverse proxy `/` to `http://127.0.0.1:18080`.
-- Local MySQL/宝塔 MySQL is supported with `DB_NAME` and `DB_TLS_CONFIG=false`.
-
-Deployment docs:
-
-- [Docker Compose + 宝塔 deployment guide](./DEPLOY_DOCKER_COMPOSE.md)
-- [Current verified deployment status](./DEPLOYMENT_STATUS.md)
-- [Environment template](./.env.example)
-
----
-
-## Portable Docker / Docker Compose deployment
-
-The included `Dockerfile` contains the build and runtime dependencies. In this
-fork nginx listens on container port `18080`; the generic Compose file maps it
-to host port `8080`. Persistent bot data lives in `/data`.
+The included `Dockerfile` contains all build and runtime dependencies. It runs
+the bot, the WebApp, and nginx on port `8080`; persistent bot data lives in
+`/data`.
 
 ```bash
 # 1. Configure the bot
@@ -49,7 +33,7 @@ cp .env.example .env
 # Edit .env and set at least BOT_TOKEN.
 
 # 2. Build and start it
-docker compose -f compose.yaml up -d --build
+docker compose up -d --build
 ```
 
 For webhook mode, put the container behind a reverse proxy that serves HTTPS
@@ -62,20 +46,14 @@ To run without Compose:
 ```bash
 docker build -t moe-sticker-bot .
 docker run -d --name moe-sticker-bot \
-  -p 8080:18080 \
+  -p 8080:8080 \
   --env-file .env \
   -v moe-sticker-bot-data:/data \
   --restart unless-stopped \
   moe-sticker-bot
 ```
 
-The repository also contains `docker-compose.yml`, which is the verified
-宝塔/host-network deployment described above. When both Compose files are
-present, pass `-f` explicitly so Docker uses the intended one.
-
----
-
-## Alternative deployment: fly.io
+### Fly.io
 
 This fork is designed to run on [fly.io](https://fly.io) with 256MB RAM.
 
@@ -150,8 +128,8 @@ and usage/event tracking; MongoDB cannot be selected by changing `DB_ADDR`.
 If `DB_ADDR` is left empty, LINE/Kakao downloads and imports, sticker creation,
 conversion, and the WebApp assets still work, but database-backed `/search` and
 the normal `/manage` ownership flow are unavailable. Install MariaDB/MySQL to
-use those features. The existing 宝塔 deployment guide and
-`scripts/init-db-schema.sh` target that setup.
+use those features. The historical 宝塔 deployment record and
+`scripts/init-db-schema.sh` describe that setup.
 
 ### Optional: Enable WebApp (/manage with visual editor)
 
