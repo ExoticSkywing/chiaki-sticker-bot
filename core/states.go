@@ -526,14 +526,26 @@ func waitSTitle(c tele.Context) error {
 		if command == "create" || command == "import" {
 			ud.stickerData.title = c.Message().Text
 		} else if command == "manage" {
-			err := c.Bot().SetStickerSetTitle(c.Recipient(), c.Message().Text, ud.stickerData.id)
+			newTitle := c.Message().Text
+			err := c.Bot().SetStickerSetTitle(c.Recipient(), newTitle, ud.stickerData.id)
 			setState(c, "waitCbEditChoice")
 			if err != nil {
 				log.Warnln(err)
 				return sendSSTitleFailedToChanged(c)
-			} else {
-				return sendSSTitleChanged(c)
 			}
+
+			// Keep the current session and the database-backed /manage list in
+			// sync with the title that Telegram accepted.
+			ud.stickerData.title = newTitle
+			if ud.stickerData.stickerSet != nil {
+				ud.stickerData.stickerSet.Title = newTitle
+			}
+			if err := updateStickerSetTitle(ud.stickerData.id, newTitle); err != nil {
+				// Telegram has already changed the title; do not report the
+				// operation as failed or attempt an unsafe rollback.
+				log.WithError(err).WithField("tg_id", ud.stickerData.id).Warn("Telegram title changed but local title cache update failed")
+			}
+			return sendSSTitleChanged(c)
 		} else {
 			return nil
 		}

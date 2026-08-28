@@ -376,6 +376,30 @@ func updateLineSAE(ae bool, tgID string) error {
 	return err
 }
 
+// updateStickerSetTitle keeps the local title cache in sync with Telegram
+// after a title change made through /manage. Imported sets can have entries in
+// both tables, so update them together in one transaction.
+func updateStickerSetTitle(tgID string, tgTitle string) error {
+	if db == nil {
+		return nil
+	}
+
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err = tx.Exec("UPDATE stickers SET tg_title=? WHERE tg_id=?", tgTitle, tgID); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("UPDATE line SET tg_title=? WHERE tg_id=?", tgTitle, tgID); err != nil {
+		return err
+	}
+
+	return tx.Commit()
+}
+
 func searchLineS(keywords []string) []LineStickerQ {
 	if db == nil {
 		return nil

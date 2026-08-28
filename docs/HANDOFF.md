@@ -15,7 +15,7 @@
 
 当前进行中阶段：
 
-- 管理员 Telegram 贴纸包复制：`docs/phase-deliveries/2026-08-28-admin-sticker-clone.md`。代码已通过测试并完成提交推送，待重新构建后的真实 Telegram 复制验收。
+- `/manage` 标题同步修复：`docs/phase-deliveries/2026-08-28-manage-title-sync.md`。代码已通过测试并完成提交推送，待重新构建后的真实 Telegram 标题列表验收。
 
 最近一个已验收阶段：
 
@@ -39,6 +39,7 @@
 - Telegram 上传媒体会保留或推断扩展名；ZIP 支持中文文件名并过滤无关文件；MP4、MOV、WebM 直接进入 ffmpeg 转换。
 - 上述上传修复与 TGS 透明 GIF 双线路并存，未替换 `MSB_TGS_GIF_BACKEND=auto` 的 lottie-converter/gifski 优先策略。
 - `/clone` 已加入命令菜单，仅管理员可用；直接复用来源贴纸 `file_id` 创建新包，不下载或转码来源文件。真实 Telegram 结果待本阶段验收。
+- `/manage` 修改标题成功后，会同步当前会话、`stickers.tg_title` 和 `line.tg_title`，避免管理列表和搜索结果显示旧标题。
 
 旧宝塔 host-network 部署的历史记录见阶段交付包，不作为当前部署依据。
 
@@ -71,6 +72,7 @@ docs/decisions/                   长期决策，可选
 - `2026-07-08-user-facing-simplified-chinese.md`：将 Telegram bot 与 WebApp 用户交互中文文案从繁体切换为简体，保持功能逻辑不变。
 - `2026-07-13-upstream-custom-emoji-split-merge.md`：合并上游 Custom Emoji 超过 200 个项目时自动拆包的修复，并保留本项目简体中文提示。
 - `2026-07-15-upstream-upload-pipeline-fixes.md`：合并上传扩展名、压缩包过滤、中文 ZIP 文件名和视频 ffmpeg 路由修复，并确认不影响 TGS 透明 GIF 线路。
+- `2026-08-28-admin-sticker-clone.md`：新增管理员专用 Telegram 贴纸包复制能力，直接复用来源 `file_id`。
 
 ## 5. 当前待解决问题
 
@@ -85,6 +87,7 @@ docs/decisions/                   长期决策，可选
 - 上传与压缩包处理修复已合并，通过全仓库测试和 MP4 实际转换测试，甲方已完成实际验证并确认结果 OK。
 - Telegram 云端 Bot API 的 20 MB 下载限制已通过独立 Local Bot API 绕开；服务、Webhook、数据库与健康检查均已验证，仍需甲方重发原 45–50 MB ZIP 验证完整下载、解压和 GIF 转换流程。
 - 管理员 `/clone` 已完成代码审查、有限传播延迟重试和单元测试；推送后仍需使用新的目标短名称在真实 Telegram 中确认来源与目标数量一致。
+- `/manage` 标题同步修复已通过全量 Go 测试、竞态测试和差异检查；仍需在真实 Telegram 中确认修改标题后重新打开 `/manage` 列表及 `/search` 均显示新标题。
 - 后续可补充 smoke test 脚本，自动验证 health、webhook info、commands、WebApp 静态资源。
 
 ## 6. 接棒契约
