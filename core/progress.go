@@ -39,6 +39,110 @@ func newProgressEditor(originalText string, teleMsg *tele.Message, c tele.Contex
 	}
 }
 
+// mediaProcessingNotice keeps file uploads observable while the synchronous
+// download/extract/convert path is running. Telegram can take several minutes
+// to deliver a large archive, so a single reply after appendMedia returns is
+// not enough feedback for the user.
+type mediaProcessingNotice struct {
+	c       tele.Context
+	message *tele.Message
+	started time.Time
+	done    chan struct{}
+	wg      sync.WaitGroup
+	once    sync.Once
+
+	phaseMu sync.RWMutex
+	phase   string
+	editMu  sync.Mutex
+	last    string
+}
+
+const mediaProcessingNoticeInterval = 8 * time.Second
+
+func startMediaProcessingNotice(c tele.Context) (*mediaProcessingNotice, error) {
+	initial := "已收到文件，正在下载、解压并转换，请稍候...\n\n" +
+		"文件较大时可能需要几分钟，机器人仍在工作，完成后会继续提示。"
+	message, err := c.Bot().Send(c.Recipient(), initial, &tele.SendOptions{ReplyTo: c.Message()})
+	if err != nil {
+		return nil, err
+	}
+	n := &mediaProcessingNotice{
+		c:       c,
+		message: message,
+		started: time.Now(),
+		done:    make(chan struct{}),
+		phase:   "正在准备文件",
+		last:    initial,
+	}
+	n.wg.Add(1)
+	go n.run()
+	return n, nil
+}
+
+func (n *mediaProcessingNotice) run() {
+	defer n.wg.Done()
+	ticker := time.NewTicker(mediaProcessingNoticeInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			n.update(n.progressText())
+		case <-n.done:
+			return
+		}
+	}
+}
+
+func (n *mediaProcessingNotice) setPhase(phase string) {
+	if n == nil {
+		return
+	}
+	n.phaseMu.Lock()
+	n.phase = phase
+	n.phaseMu.Unlock()
+}
+
+func (n *mediaProcessingNotice) progressText() string {
+	if n == nil {
+		return ""
+	}
+	n.phaseMu.RLock()
+	phase := n.phase
+	n.phaseMu.RUnlock()
+	return "文件处理中...\n阶段：" + phase +
+		"\n已用时：" + time.Since(n.started).Truncate(time.Second).String() +
+		"\n请不要重复发送，完成后会继续提示。"
+}
+
+func (n *mediaProcessingNotice) update(text string) {
+	if n == nil || n.message == nil || text == "" {
+		return
+	}
+	n.editMu.Lock()
+	defer n.editMu.Unlock()
+	if text == n.last {
+		return
+	}
+	if _, err := n.c.Bot().Edit(n.message, text); err != nil {
+		if !strings.Contains(err.Error(), "message is not modified") {
+			log.Warnln("mediaProcessingNotice: edit failed:", err)
+		}
+		return
+	}
+	n.last = text
+}
+
+func (n *mediaProcessingNotice) stop(finalText string) {
+	if n == nil {
+		return
+	}
+	n.once.Do(func() {
+		close(n.done)
+		n.wg.Wait()
+		n.update(finalText)
+	})
+}
+
 // set records the newest progress text and sends it if the throttle window is
 // open; otherwise it stays pending until the next set or flush.
 func (p *progressEditor) set(text string) {

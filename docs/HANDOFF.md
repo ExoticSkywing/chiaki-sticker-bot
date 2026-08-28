@@ -22,11 +22,11 @@
 
 当前部署基线：
 
-- `compose.yaml` 与 `.env.example` 均精确同步 `upstream/main`；
-- Docker Compose 桥接网络，端口映射 `8080:8080`；
+- `compose.yaml` 保留容器内 `8080` 服务，宿主机映射为 `18080:8080`，固定 Bot 网段为 `172.30.0.0/24`，并增加 `host.docker.internal` 主机网关映射以连接宿主机 MySQL；
+- `.env.example` 仍精确同步 `upstream/main`；主机专用值放在未跟踪的 `.env copy.example`；
 - `docker-compose.yml` 已删除；
 - 实际 `.env`（可能含 secrets）未修改；
-- webhook、WebApp、数据库等选项需在新的部署阶段按实际主机重新配置；
+- Webhook、WebApp 和数据库账号已在本机副本中填写，正式启用前仍需完成宝塔数据库创建及 Docker 网段授权；
 - Telegram 命令菜单已注册；
 - `.tgs -> gif` 默认使用 `MSB_TGS_GIF_BACKEND=auto`，优先 lottie-converter + gifski，失败回退 rlottie-python；
 - Telegram bot 与 WebApp 面向用户的中文交互文案已切换为简体中文。

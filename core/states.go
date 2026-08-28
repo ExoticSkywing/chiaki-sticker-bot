@@ -461,9 +461,29 @@ func waitSFile(c tele.Context) error {
 		}
 	}
 	if c.Message().Media() != nil {
-		err := appendMedia(c)
+		var notice *mediaProcessingNotice
+		if isArchiveUpload(c.Message()) {
+			var noticeErr error
+			notice, noticeErr = startMediaProcessingNotice(c)
+			if noticeErr != nil {
+				// A status message is helpful but must not prevent the actual
+				// upload from being processed if Telegram rejects the notice.
+				log.Warnln("Could not send media processing notice:", noticeErr)
+			}
+		}
+		err := appendMedia(c, notice)
 		if err != nil {
+			if notice != nil {
+				notice.stop("文件处理失败 ❌\n" + sanitizeErrorText(err) + "\n请重试，或发送 /quit 退出当前操作。")
+			}
 			c.Reply("Failed processing this file. 处理此文件时错误:\n" + sanitizeErrorText(err))
+		} else if notice != nil {
+			ud := udFromCtx(c)
+			count := 0
+			if ud != nil && ud.stickerData != nil {
+				count = len(ud.stickerData.stickers)
+			}
+			notice.stop(fmt.Sprintf("文件处理完成 ✅\n已准备 %d 张贴图。\n现在可以继续发送文件，或点击下方「上传完成」。", count))
 		}
 		return nil
 	} else {

@@ -5,7 +5,7 @@
 ## 已稳定能力
 
 <!-- LPD:CAPABILITIES:START -->
-- Docker Compose 通用部署：当前干净基线使用上游 `compose.yaml`，桥接网络映射 `8080:8080`，可按 README 配置 webhook 和 WebApp。此前的宝塔 host-network 方案已标记为历史，不再作为当前部署定义。
+- Docker Compose 通用部署：当前基线使用固定 `172.30.0.0/24` 桥接网络映射 `18080:8080`，并通过 `host.docker.internal` 访问宿主机 MySQL；可按 README 配置 webhook 和 WebApp。此前的宝塔 host-network 方案已标记为历史，不再作为当前部署定义。
 - 本地/宝塔 MySQL schema 初始化：可用 `scripts/init-db-schema.sh` 从 `.env` 读取 `DB_ADDR`、`DB_USER`、`DB_NAME`、`DB_PASS` 并幂等初始化所需表和 `DB_VER=7`；详情见 `docs/phase-deliveries/2026-07-07-db-schema-init-script.md`。
 - TGS 透明 GIF 转换：`.tgs -> gif` 默认 `MSB_TGS_GIF_BACKEND=auto`，优先 lottie-converter + gifski，失败回退 rlottie-python，已解决官方 TGS 转 GIF 黑底问题；详情见 `docs/phase-deliveries/2026-07-07-tgs-transparent-gif-backend.md`。
 - 用户交互中文简体化：Telegram bot 回复/按钮/进度/错误提示与 WebApp 用户可见中文已切换为简体，功能逻辑不变；详情见 `docs/phase-deliveries/2026-07-08-user-facing-simplified-chinese.md`。

@@ -2,7 +2,13 @@ services:
   moe-sticker-bot:
     build: .
     ports:
-      - "8080:8080"
+      # Keep the container's nginx on 8080; expose a separate host port so it
+      # does not compete with other services using host port 8080.
+      - "18080:8080"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - bot_net
     env_file:
       - .env
     volumes:
@@ -11,3 +17,10 @@ services:
 
 volumes:
   moe-sticker-bot-data:
+
+networks:
+  bot_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24

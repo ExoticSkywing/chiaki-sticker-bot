@@ -106,7 +106,7 @@ func submitStickerSetAuto(createSet bool, c tele.Context) error {
 		}
 	}
 	pe.setNow("Success! /start")
-	c.Send("If you like this bot, please give us a ⭐️\n如果你喜欢这个 Bot，请帮我们点个 ⭐️\nhttps://github.com/akira02/chiaki-sticker-bot")
+	c.Send("如果你喜欢这个bot，可以关注我们更多有趣好玩的频道\n@nebuluxe")
 	for _, pack := range createdPacks {
 		sendSFromSS(c, pack.name, teleMsg)
 	}
@@ -803,8 +803,17 @@ func editStickerEmoji(newEmojis []string, fid string, ud *UserData) error {
 
 // Receive and process user uploaded media file and convert to Telegram compliant format.
 // Accept telebot Media and Sticker only.
-func appendMedia(c tele.Context) error {
+func appendMedia(c tele.Context, notices ...*mediaProcessingNotice) error {
 	log.Debugf("appendMedia: Received file, MType:%s, FileID:%s", c.Message().Media().MediaType(), c.Message().Media().MediaFile().FileID)
+	var notice *mediaProcessingNotice
+	if len(notices) > 0 {
+		notice = notices[0]
+	}
+	setPhase := func(phase string) {
+		if notice != nil {
+			notice.setPhase(phase)
+		}
+	}
 	var files []string
 	var sfs []*StickerFile
 	var err error
@@ -822,6 +831,7 @@ func appendMedia(c tele.Context) error {
 
 	//Incoming media is a sticker.
 	if c.Message().Sticker != nil && ((c.Message().Sticker.Type == tele.StickerCustomEmoji) == ud.stickerData.isCustomEmoji) {
+		setPhase("正在登记贴图")
 		var format string
 		if c.Message().Sticker.Video {
 			format = "video"
@@ -839,14 +849,17 @@ func appendMedia(c tele.Context) error {
 	workDir = ud.workDir
 	savePath = uploadedMediaSavePath(c.Message(), workDir, secHex(4))
 
+	setPhase("正在从 Telegram 下载文件")
 	err = c.Bot().Download(c.Message().Media().MediaFile(), savePath)
 	if err != nil {
 		return fmt.Errorf("download media: %w", err)
 	}
 
 	if guessIsArchive(savePath) {
+		setPhase("下载完成，正在解压压缩包")
 		files = append(files, stickerSourceFiles(msbimport.ArchiveExtract(savePath))...)
 	} else {
+		setPhase("下载完成，正在转换文件")
 		files = append(files, savePath)
 	}
 	if len(files) == 0 {
@@ -854,12 +867,14 @@ func appendMedia(c tele.Context) error {
 	}
 
 	log.Debugln("appendMedia: Media downloaded to savepath:", savePath)
-	for _, f := range files {
+	setPhase(fmt.Sprintf("已找到 %d 个可处理文件，正在处理", len(files)))
+	for fileIndex, f := range files {
 		if ctx != nil {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
 		}
+		setPhase(fmt.Sprintf("正在处理文件（%d/%d）", fileIndex+1, len(files)))
 		var cf string
 		var err error
 		//If incoming media is already a sticker, use the file as is.
@@ -879,8 +894,8 @@ func appendMedia(c tele.Context) error {
 				log.Warnln("appendMedia: source sticker disappeared during conversion:", f)
 				return errors.New("source sticker disappeared during conversion")
 			}
-			log.Warnln("Failed converting one user sticker", err)
-			c.Send("Failed converting one user sticker:" + sanitizeErrorText(err))
+			log.Warnln("Failed processing one user sticker", err)
+			c.Send("Failed processing one sticker file / 处理一张贴图文件失败：\n" + sanitizeErrorText(err))
 			continue
 		}
 		sfs = append(sfs, &StickerFile{
@@ -896,6 +911,7 @@ CONTINUE:
 	}
 
 	ud.stickerData.stickers = append(ud.stickerData.stickers, sfs...)
+	setPhase("转换完成，正在整理文件")
 	ud.stickerData.lAmount = len(ud.stickerData.stickers)
 	replySFileOK(c, len(ud.stickerData.stickers))
 	return nil
@@ -906,6 +922,23 @@ func guessIsArchive(f string) bool {
 	archiveExts := []string{".rar", ".7z", ".zip", ".tar", ".gz", ".bz2", ".zst", ".rar5"}
 	for _, ext := range archiveExts {
 		if strings.HasSuffix(f, ext) {
+			return true
+		}
+	}
+	return false
+}
+
+func isArchiveUpload(message *tele.Message) bool {
+	if message == nil || message.Document == nil {
+		return false
+	}
+	if guessIsArchive(message.Document.FileName) {
+		return true
+	}
+	// Some clients omit the filename; use the MIME type as a fallback.
+	mimeType := strings.ToLower(message.Document.MIME)
+	for _, marker := range []string{"zip", "rar", "7z", "tar", "gzip", "bzip", "zstd"} {
+		if strings.Contains(mimeType, marker) {
 			return true
 		}
 	}

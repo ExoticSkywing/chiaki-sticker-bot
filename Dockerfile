@@ -48,8 +48,8 @@ RUN cmake -DCMAKE_BUILD_TYPE=Release -DLOTTIE_MODULE=OFF CMakeLists.txt && cmake
 # only 9.x option is a master snapshot.
 FROM debian:bookworm-slim AS ffmpeg-fetcher
 
-ARG FFMPEG_BUILD_TAG=autobuild-2026-08-04-21-26
-ARG FFMPEG_ASSET=ffmpeg-N-125954-g9862dd83b1-linux64-lgpl.tar.xz
+ARG FFMPEG_BUILD_TAG=autobuild-2026-08-27-16-45
+ARG FFMPEG_ASSET=ffmpeg-N-126303-g9f35e220ff-linux64-lgpl.tar.xz
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates curl xz-utils \

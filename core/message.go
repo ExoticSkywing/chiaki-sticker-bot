@@ -579,9 +579,8 @@ TG Title: <a href="%s">%s</a>
 
 Success. 成功完成. /start
 
-If you like this bot, please give us a ⭐️
-如果你喜欢这个 Bot，请帮我们点个 ⭐️
-https://github.com/akira02/chiaki-sticker-bot
+如果你喜欢这个bot，可以关注我们更多有趣好玩的频道
+@nebuluxe
 	`, ud.lineData.Category,
 		ud.lineData.Id,
 		ud.stickerData.id,

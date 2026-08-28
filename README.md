@@ -23,9 +23,9 @@
 
 ### Docker / Docker Compose
 
-The included `Dockerfile` contains all build and runtime dependencies. It runs
-the bot, the WebApp, and nginx on port `8080`; persistent bot data lives in
-`/data`.
+The included `Dockerfile` contains all build and runtime dependencies. nginx
+listens on container port `8080`; the Compose example exposes it on host port
+`18080`. Persistent bot data lives in `/data`.
 
 ```bash
 # 1. Configure the bot
@@ -41,12 +41,18 @@ and set `WEBHOOK_URL` to its public `https://.../webhook` URL. Set `WEBAPP_URL`
 to the corresponding public `https://.../webapp` URL only if the WebApp should
 be enabled. Leaving `WEBHOOK_URL` unset uses Telegram long polling instead.
 
+When using a MySQL/MariaDB instance installed on the Docker host, set
+`DB_ADDR=host.docker.internal:3306`. The Compose file maps that name to the
+host gateway and uses the fixed `172.30.0.0/24` bridge subnet. In the database
+permissions panel, allow `172.30.0.%`; do not restrict the account to only
+`localhost`.
+
 To run without Compose:
 
 ```bash
 docker build -t moe-sticker-bot .
 docker run -d --name moe-sticker-bot \
-  -p 8080:8080 \
+  -p 18080:8080 \
   --env-file .env \
   -v moe-sticker-bot-data:/data \
   --restart unless-stopped \
@@ -128,8 +134,8 @@ and usage/event tracking; MongoDB cannot be selected by changing `DB_ADDR`.
 If `DB_ADDR` is left empty, LINE/Kakao downloads and imports, sticker creation,
 conversion, and the WebApp assets still work, but database-backed `/search` and
 the normal `/manage` ownership flow are unavailable. Install MariaDB/MySQL to
-use those features. The historical 宝塔 deployment record and
-`scripts/init-db-schema.sh` describe that setup.
+use those features. `scripts/init-db-schema.sh` can initialize the schema after
+the account has permission to create or access the database.
 
 ### Optional: Enable WebApp (/manage with visual editor)
 
