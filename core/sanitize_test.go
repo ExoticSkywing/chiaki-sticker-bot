@@ -73,3 +73,18 @@ func TestRetryableTelegramWriteErrorIncludesDeadlineExceeded(t *testing.T) {
 		t.Fatal("expected context.DeadlineExceeded to be retryable")
 	}
 }
+
+func TestStickerSetNotReadyError(t *testing.T) {
+	for _, text := range []string{
+		"telegram: Stickerset is invalid (400)",
+		"telegram: sticker set is invalid",
+		"telegram: STICKERSET_INVALID",
+	} {
+		if !isStickerSetNotReadyError(errors.New(text)) {
+			t.Fatalf("isStickerSetNotReadyError(%q) = false", text)
+		}
+	}
+	if isStickerSetNotReadyError(errors.New("telegram: Bad Request: invalid sticker emojis (400)")) {
+		t.Fatal("invalid sticker emoji should not be treated as a not-ready set")
+	}
+}

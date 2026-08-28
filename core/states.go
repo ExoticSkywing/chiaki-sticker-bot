@@ -54,6 +54,19 @@ func handleMessage(c tele.Context) error {
 		case "process":
 			err = stateProcessing(c)
 		}
+	case "clone":
+		switch state {
+		case "waitCloneSource":
+			err = waitCloneSource(c)
+		case "waitCloneTitle":
+			err = waitCloneTitle(c)
+		case "waitCloneType":
+			err = waitCloneType(c)
+		case "waitCloneID":
+			err = waitCloneID(c)
+		case "process":
+			err = stateProcessing(c)
+		}
 	case "manage":
 		switch state {
 		case "waitSManage":

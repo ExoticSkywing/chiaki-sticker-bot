@@ -53,6 +53,7 @@ func Init(conf ConfigTemplate) {
 	b.Handle("/import", cmdImport, checkState)
 	b.Handle("/download", cmdDownload, checkState)
 	b.Handle("/create", cmdCreate, checkState)
+	b.Handle("/clone", cmdClone, checkState)
 	b.Handle("/manage", cmdManage, checkState)
 	b.Handle("/search", cmdSearch, checkState)
 
@@ -364,6 +365,7 @@ func initBotCommands(b *tele.Bot) {
 		{Text: "import", Description: "Import LINE/Kakao stickers"},
 		{Text: "download", Description: "Download stickers or GIFs"},
 		{Text: "create", Description: "Create a sticker set"},
+		{Text: "clone", Description: "Clone a Telegram sticker set (admin only)"},
 		{Text: "manage", Description: "Manage sticker sets"},
 		{Text: "search", Description: "Search sticker sets"},
 		{Text: "help", Description: "Show help"},

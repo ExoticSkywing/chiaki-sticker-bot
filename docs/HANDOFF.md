@@ -13,6 +13,10 @@
 
 ## 2. 当前阶段
 
+当前进行中阶段：
+
+- 管理员 Telegram 贴纸包复制：`docs/phase-deliveries/2026-08-28-admin-sticker-clone.md`。代码已通过测试并完成提交推送，待重新构建后的真实 Telegram 复制验收。
+
 最近一个已验收阶段：
 
 - 重置部署模板至上游基线阶段
@@ -34,6 +38,7 @@
 - 新建超过 200 个项目的 Custom Emoji 时，会按每包最多 200 个自动拆分并返回全部分包。
 - Telegram 上传媒体会保留或推断扩展名；ZIP 支持中文文件名并过滤无关文件；MP4、MOV、WebM 直接进入 ffmpeg 转换。
 - 上述上传修复与 TGS 透明 GIF 双线路并存，未替换 `MSB_TGS_GIF_BACKEND=auto` 的 lottie-converter/gifski 优先策略。
+- `/clone` 已加入命令菜单，仅管理员可用；直接复用来源贴纸 `file_id` 创建新包，不下载或转码来源文件。真实 Telegram 结果待本阶段验收。
 
 旧宝塔 host-network 部署的历史记录见阶段交付包，不作为当前部署依据。
 
@@ -79,6 +84,7 @@ docs/decisions/                   长期决策，可选
 - Custom Emoji 自动拆包修复已合并并通过全仓库 Go 测试；仍需甲方在真实 Telegram 环境验证超过 200 个项目的导入。
 - 上传与压缩包处理修复已合并，通过全仓库测试和 MP4 实际转换测试，甲方已完成实际验证并确认结果 OK。
 - Telegram 云端 Bot API 的 20 MB 下载限制已通过独立 Local Bot API 绕开；服务、Webhook、数据库与健康检查均已验证，仍需甲方重发原 45–50 MB ZIP 验证完整下载、解压和 GIF 转换流程。
+- 管理员 `/clone` 已完成代码审查、有限传播延迟重试和单元测试；推送后仍需使用新的目标短名称在真实 Telegram 中确认来源与目标数量一致。
 - 后续可补充 smoke test 脚本，自动验证 health、webhook info、commands、WebApp 静态资源。
 
 ## 6. 接棒契约

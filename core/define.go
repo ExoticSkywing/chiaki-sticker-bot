@@ -61,6 +61,12 @@ const (
 	LINK_IMPORT = "IMPORT"
 )
 
+const (
+	CB_CLONE_DEFAULT_TITLE = "clonedefaulttitle"
+	CB_CLONE_REGULAR       = "cloneregular"
+	CB_CLONE_SOURCE_TYPE   = "clonesourcetype"
+)
+
 // Object for quering database for Line Sticker.
 type LineStickerQ struct {
 	Line_id   string

@@ -40,6 +40,8 @@ func sendCommandList(c tele.Context) error {
 导入或搜索 LINE/Kakao 贴图包.</code>
 <b>/download</b>  <b>/create</b>  <b>/manage</b> Telegram stickers.<code>
 下载、创建、管理 Telegram 贴图包.</code>
+<b>/clone</b> Telegram sticker set (admin only).<code>
+复制 Telegram 贴图包（仅限管理员）.</code>
 <b>/faq  /about  /changelog  /privacy</b><code>
 常见问题/关于/更新记录/隐私</code>
 `

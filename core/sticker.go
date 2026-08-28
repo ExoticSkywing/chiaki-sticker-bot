@@ -52,9 +52,12 @@ func submitStickerSetAuto(createSet bool, c tele.Context) error {
 	ssTitle := ud.stickerData.title
 	ssType := ud.stickerData.stickerSetType
 
-	//Set emojis and keywords in batch.
+	// Set emojis and keywords in batch. Telegram-cloned stickers already carry
+	// their source emoji, so only generated/imported media uses the shared one.
 	for _, s := range ud.stickerData.stickers {
-		s.emojis = ud.stickerData.emojis
+		if ud.command != "clone" {
+			s.emojis = ud.stickerData.emojis
+		}
 		s.keywords = MSB_DEFAULT_STICKER_KEYWORDS
 	}
 
@@ -83,6 +86,9 @@ func submitStickerSetAuto(createSet bool, c tele.Context) error {
 		}
 		errorCount += errors
 		createdPacks = append(createdPacks, stickerSetPack{name: name, title: title})
+	}
+	if ud.command == "clone" && errorCount > 0 {
+		return fmt.Errorf("clone incomplete: %d sticker(s) could not be added", errorCount)
 	}
 
 	// Tolerate at most 3 errors when importing sticker set.
@@ -393,6 +399,20 @@ func isTelegramTemporaryServerError(err error) bool {
 		strings.Contains(errText, "(502)") ||
 		strings.Contains(errText, "(503)") ||
 		strings.Contains(errText, "(504)")
+}
+
+// Telegram may briefly return STICKERSET_INVALID immediately after
+// createNewStickerSet succeeds, while the new set is still propagating to the
+// addStickerToSet path. Treat this one response as transient; other 400s stay
+// fail-fast so malformed stickers are not retried pointlessly.
+func isStickerSetNotReadyError(err error) bool {
+	if err == nil {
+		return false
+	}
+	errText := strings.ToLower(err.Error())
+	return strings.Contains(errText, "stickerset is invalid") ||
+		strings.Contains(errText, "sticker set is invalid") ||
+		strings.Contains(errText, "stickerset_invalid")
 }
 
 func isRetryableTelegramWriteError(err error) bool {
@@ -778,6 +798,14 @@ func commitSingleticker(pos int, flCount *int, safeMode bool, sf *StickerFile, c
 		} else if strings.Contains(err.Error(), "invalid sticker emojis") {
 			log.Warn("commitSticker: invalid emoji, resetting to a star emoji and retrying...")
 			input.Emojis = []string{"⭐️"}
+		} else if isStickerSetNotReadyError(err) {
+			if i < 2 {
+				sleepTime := time.Duration(i+1) * time.Second
+				log.Warnf("commitSticker: sticker set is not ready yet, retrying after %s (attempt %d/%d)", sleepTime, i+1, 3)
+				time.Sleep(sleepTime)
+				continue
+			}
+			return err
 		} else if strings.Contains(err.Error(), "400") {
 			// return remaining 400 BAD REQUEST immediately to parent without retry.
 			return err
