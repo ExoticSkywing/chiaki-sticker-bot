@@ -335,6 +335,7 @@ func initBot(conf ConfigTemplate) *tele.Bot {
 	}
 
 	pref := tele.Settings{
+		URL:    conf.BotAPIURL,
 		Token:  conf.BotToken,
 		Poller: poller,
 		// Use a longer timeout for file uploads. Whole-pack zip downloads can be
@@ -345,6 +346,9 @@ func initBot(conf ConfigTemplate) *tele.Bot {
 		// Genrally, issues are tackled inside each state, only fatal error should be returned to framework.
 		// onError will terminate current session and log to terminal.
 		OnError: onError,
+	}
+	if conf.BotAPIURL != "" {
+		log.WithField("url", conf.BotAPIURL).Info("Using custom Telegram Bot API endpoint.")
 	}
 	log.Info("Attempting to initialize bot...")
 	b, err := tele.NewBot(pref)

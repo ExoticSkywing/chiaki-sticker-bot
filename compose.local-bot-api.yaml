@@ -1,0 +1,19 @@
+services:
+  moe-sticker-bot:
+    networks:
+      - telegram_bot_api_net
+    volumes:
+      # Local Bot API returns absolute paths. Mount its independent data volume
+      # at the same path so this Bot can read downloaded files without copying
+      # them through a public HTTP endpoint.
+      - telegram-bot-api-data:/var/lib/telegram-bot-api:ro
+
+volumes:
+  telegram-bot-api-data:
+    external: true
+    name: telegram-bot-api-data
+
+networks:
+  telegram_bot_api_net:
+    external: true
+    name: telegram_bot_api_net

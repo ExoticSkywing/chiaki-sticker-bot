@@ -23,10 +23,11 @@
 当前部署基线：
 
 - `compose.yaml` 保留容器内 `8080` 服务，宿主机映射为 `18080:8080`，固定 Bot 网段为 `172.30.0.0/24`，并增加 `host.docker.internal` 主机网关映射以连接宿主机 MySQL；
-- `.env.example` 仍精确同步 `upstream/main`；主机专用值放在未跟踪的 `.env copy.example`；
+- 共享 Telegram Local Bot API 作为独立容器运行；本项目仅通过可选的 `BOT_API_URL` 和 `compose.local-bot-api.yaml` 接入，不把服务编入主 Compose；
+- Local Bot API 不映射宿主机端口，使用外部网络 `telegram_bot_api_net` 和外部卷 `telegram-bot-api-data`。该卷以相同路径只读挂载到 Bot，以兼容 Local Bot API 返回的绝对文件路径；
+- `.env.example` 仅比上游增加可选 `BOT_API_URL` 示例；主机专用值放在 Git 忽略的实际 `.env`；
 - `docker-compose.yml` 已删除；
-- 实际 `.env`（可能含 secrets）未修改；
-- Webhook、WebApp 和数据库账号已在本机副本中填写，正式启用前仍需完成宝塔数据库创建及 Docker 网段授权；
+- 实际 `.env` 含 secrets，不得提交；当前已启用 Webhook、WebApp、MariaDB 和 Local Bot API；
 - Telegram 命令菜单已注册；
 - `.tgs -> gif` 默认使用 `MSB_TGS_GIF_BACKEND=auto`，优先 lottie-converter + gifski，失败回退 rlottie-python；
 - Telegram bot 与 WebApp 面向用户的中文交互文案已切换为简体中文。
@@ -77,6 +78,7 @@ docs/decisions/                   长期决策，可选
 - 用户交互中文简体化已补充并验收：`docs/phase-deliveries/2026-07-08-user-facing-simplified-chinese.md`。
 - Custom Emoji 自动拆包修复已合并并通过全仓库 Go 测试；仍需甲方在真实 Telegram 环境验证超过 200 个项目的导入。
 - 上传与压缩包处理修复已合并，通过全仓库测试和 MP4 实际转换测试，甲方已完成实际验证并确认结果 OK。
+- Telegram 云端 Bot API 的 20 MB 下载限制已通过独立 Local Bot API 绕开；服务、Webhook、数据库与健康检查均已验证，仍需甲方重发原 45–50 MB ZIP 验证完整下载、解压和 GIF 转换流程。
 - 后续可补充 smoke test 脚本，自动验证 health、webhook info、commands、WebApp 静态资源。
 
 ## 6. 接棒契约

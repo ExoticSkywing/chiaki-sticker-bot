@@ -24,7 +24,7 @@ func wDownloadStickerObject(i interface{}) {
 	log.Debugf("Downloading in pool: %s -> %s", obj.sticker.FileID, obj.dest)
 
 	if obj.forWebApp || obj.forWhatsApp {
-		err := b.Download(&obj.sticker.File, obj.dest)
+		err := downloadTelegramFile(b, &obj.sticker.File, obj.dest)
 		if err != nil {
 			log.Warnln("download: error downloading sticker:", err)
 			obj.err = err
@@ -60,19 +60,19 @@ func wDownloadStickerObject(i interface{}) {
 	var cverr error
 	if obj.sticker.Video {
 		f = obj.dest + ".webm"
-		err = b.Download(&obj.sticker.File, f)
+		err = downloadTelegramFile(b, &obj.sticker.File, f)
 		if err == nil && obj.needConvert {
 			cf, cverr = msbimport.FFToGif(f)
 		}
 	} else if obj.sticker.Animated {
 		f = obj.dest + ".tgs"
-		err = b.Download(&obj.sticker.File, f)
+		err = downloadTelegramFile(b, &obj.sticker.File, f)
 		if err == nil && obj.needConvert {
 			cf, cverr = msbimport.RlottieToGIF(f)
 		}
 	} else {
 		f = obj.dest + ".webp"
-		err = b.Download(&obj.sticker.File, f)
+		err = downloadTelegramFile(b, &obj.sticker.File, f)
 		if err == nil && obj.needConvert {
 			cf, cverr = msbimport.IMToPng(f)
 		}

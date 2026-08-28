@@ -18,4 +18,5 @@ exec moe-sticker-bot \
     --webapp_url="${WEBAPP_URL:-}" \
     --webapp_data_dir="$WEBAPP_DATA_DIR" \
     --webhook_url="${WEBHOOK_URL:-}" \
-    --webhook_secret="${WEBHOOK_SECRET:-}"
+    --webhook_secret="${WEBHOOK_SECRET:-}" \
+    --bot_api_url="${BOT_API_URL:-}"

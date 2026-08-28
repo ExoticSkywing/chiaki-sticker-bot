@@ -850,7 +850,7 @@ func appendMedia(c tele.Context, notices ...*mediaProcessingNotice) error {
 	savePath = uploadedMediaSavePath(c.Message(), workDir, secHex(4))
 
 	setPhase("正在从 Telegram 下载文件")
-	err = c.Bot().Download(c.Message().Media().MediaFile(), savePath)
+	err = downloadTelegramFile(c.Bot(), c.Message().Media().MediaFile(), savePath)
 	if err != nil {
 		return fmt.Errorf("download media: %w", err)
 	}
@@ -1023,7 +1023,7 @@ func verifyFloodedStickerSet(c tele.Context, fc int, ec int, desiredAmount int, 
 			if si > 0 {
 				fp := filepath.Join(workdir, strconv.Itoa(si-1)+".webp")
 				f := filepath.Join(workdir, strconv.Itoa(si)+".webp")
-				c.Bot().Download(&s.File, f)
+				downloadTelegramFile(c.Bot(), &s.File, f)
 
 				if compCRC32(f, fp) {
 					b.DeleteSticker(s.FileID)

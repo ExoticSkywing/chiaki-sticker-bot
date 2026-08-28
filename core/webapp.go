@@ -176,13 +176,12 @@ func getProxyCacheEntry(fileID string) (*proxyCacheEntry, error) {
 	if err != nil {
 		return nil, fmt.Errorf("FileByID error: %w", err)
 	}
-	downloadURL := tele.DefaultApiURL + "/file/bot" + msbconf.BotToken + "/" + file.FilePath
-	resp, err := http.Get(downloadURL)
+	reader, err := openTelegramFile(b, &file)
 	if err != nil {
 		return nil, fmt.Errorf("download error: %w", err)
 	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(resp.Body)
+	defer reader.Close()
+	data, err := io.ReadAll(reader)
 	if err != nil {
 		return nil, fmt.Errorf("read body error: %w", err)
 	}

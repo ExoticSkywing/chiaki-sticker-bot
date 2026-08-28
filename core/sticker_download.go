@@ -136,7 +136,7 @@ func downloadGifToZip(c tele.Context) error {
 	defer os.RemoveAll(workDir)
 
 	f := filepath.Join(workDir, "animation_MP4.mp4")
-	err := c.Bot().Download(&c.Message().Animation.File, f)
+	err := downloadTelegramFile(c.Bot(), &c.Message().Animation.File, f)
 	if err != nil {
 		return err
 	}

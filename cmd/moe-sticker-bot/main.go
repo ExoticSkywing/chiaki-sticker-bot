@@ -27,11 +27,11 @@ func parseCmdLine() core.ConfigTemplate {
 	var webappDataDir = flag.String("webapp_data_dir", "", "Where to put webapp data to share with ReactApp ")
 	var webhookUrl = flag.String("webhook_url", "", "Public HTTPS URL for Telegram webhook (e.g. https://yourapp.fly.dev/webhook). If unset, uses long polling.")
 	var webhookSecret = flag.String("webhook_secret", "", "Optional secret token for webhook validation.")
+	var botAPIURL = flag.String("bot_api_url", "", "Optional Telegram Bot API base URL (for a self-hosted Local Bot API server).")
 	var dbAddr = flag.String("db_addr", "", "mariadb(mysql) address, if unset, database will be disabled.")
 	var dbUser = flag.String("db_user", "", "mariadb(mysql) usernmae")
 	var dbPass = flag.String("db_pass", "", "mariadb(mysql) password")
 	var logLevel = flag.String("log_level", "debug", "Log level")
-	// var botApiAddr = flag.String("botapi_addr", "", "Local Bot API Server Address")
 	// var botApiDir = flag.String("botapi_dir", "", "Local Bot API Working directory")
 	// var webhookPublicAddr = flag.String("webhook_public_addr", "", "Webhook public address(WebhookEndpoint).")
 	// var webhookListenAddr = flag.String("webhook_listen_addr", "", "Webhook listen address(IP:PORT)")
@@ -63,6 +63,7 @@ func parseCmdLine() core.ConfigTemplate {
 	conf.WebappDataDir = *webappDataDir
 	conf.WebhookPublicUrl = *webhookUrl
 	conf.WebhookSecretToken = *webhookSecret
+	conf.BotAPIURL = strings.TrimRight(*botAPIURL, "/")
 
 	conf.LogLevel = *logLevel
 

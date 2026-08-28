@@ -9,13 +9,15 @@ type ConfigTemplate struct {
 	// UseDB            bool
 	BotToken string
 	// WebApp    bool
-	WebappUrl         string
-	WebappDataDir     string
-	DbAddr            string
-	DbUser            string
-	DbPass            string
-	WebhookPublicUrl  string // e.g. https://chiaki-sticker-bot.fly.dev/webhook
+	WebappUrl          string
+	WebappDataDir      string
+	DbAddr             string
+	DbUser             string
+	DbPass             string
+	WebhookPublicUrl   string // e.g. https://chiaki-sticker-bot.fly.dev/webhook
 	WebhookSecretToken string
-	// BotApiAddr       string
+	// BotAPIURL optionally points to a self-hosted Telegram Local Bot API server.
+	// Empty keeps the default https://api.telegram.org endpoint.
+	BotAPIURL string
 	// BotApiDir        string
 }

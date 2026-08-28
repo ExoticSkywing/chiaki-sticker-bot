@@ -47,6 +47,27 @@ host gateway and uses the fixed `172.30.0.0/24` bridge subnet. In the database
 permissions panel, allow `172.30.0.%`; do not restrict the account to only
 `localhost`.
 
+### Optional: shared Telegram Local Bot API
+
+Telegram's cloud Bot API refuses Bot downloads larger than 20 MB. To accept a
+single larger ZIP without manually splitting it, run the independent service in
+`deploy/telegram-bot-api/`. It publishes no host port and can be shared by other
+Bot containers through the external `telegram_bot_api_net` network.
+
+For this Bot, set the following in `.env`:
+
+```dotenv
+BOT_API_URL=http://telegram-bot-api:8081
+COMPOSE_FILE=compose.yaml:compose.local-bot-api.yaml
+```
+
+The optional Compose overlay joins the shared network and mounts the Local Bot
+API data volume read-only, which is required because local mode returns absolute
+file paths. Stop the Bot and call its cloud Bot API `logOut` method once before
+the first switch. Do not run the same Bot against cloud and local API servers at
+the same time. Full service setup and migration notes are in
+`deploy/telegram-bot-api/README.md`.
+
 To run without Compose:
 
 ```bash
