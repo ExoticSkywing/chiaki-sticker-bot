@@ -27,12 +27,18 @@ var (
 // cmdClone is an administrator-only shortcut for cloning an existing Telegram
 // sticker set without downloading, transcoding, or re-uploading its files.
 func cmdClone(c tele.Context) error {
+	return startClone(c, c.Message(), true)
+}
+
+// startClone starts the clone conversation from either a /clone command or a
+// source message referenced by an inline-button callback.
+func startClone(c tele.Context, source *tele.Message, stripCommand bool) error {
 	if !cloneAdminAuthorized(c.Sender(), msbconf.AdminUid) {
 		return sendCloneAdminOnly(c)
 	}
 
 	ud := initUserData(c, "clone", cloneStateSource)
-	setID, err := cloneSourceSetID(c.Message(), true)
+	setID, err := cloneSourceSetID(source, stripCommand)
 	if errors.Is(err, errCloneSourceMissing) {
 		return sendAskCloneSource(c)
 	}

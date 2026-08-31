@@ -247,6 +247,7 @@ func genSDnMnEInline(canManage bool, isTGS bool, sn string) *tele.ReplyMarkup {
 
 func sendAskSDownloadChoice(c tele.Context, s *tele.Sticker) error {
 	selector := genSDnMnEInline(false, s.Animated, s.SetName)
+	insertCloneChoice(selector, c.Sender())
 	return c.Reply(`
 You can download this sticker or the whole sticker set, please select below.
 你可以下载这个贴图或者其所属的整个贴图包, 请选择:
@@ -255,10 +256,42 @@ You can download this sticker or the whole sticker set, please select below.
 
 func sendAskSChoice(c tele.Context, sn string) error {
 	selector := genSDnMnEInline(true, false, sn)
+	insertCloneChoice(selector, c.Sender())
 	return c.Reply(`
 You own this sticker set. You can download or manage this sticker set, please select below.
 你拥有这个贴图包. 你可以下载或者管理这个贴图包, 请选择:
 `, selector)
+}
+
+const cloneBotURL = "https://t.me/nebuluxe_bot"
+
+// insertCloneChoice places the clone action after the single-sticker action.
+// Administrators get a callback that starts the local clone flow; everyone
+// else gets a direct link to the public Premium-facing bot.
+func insertCloneChoice(selector *tele.ReplyMarkup, sender *tele.User) {
+	if selector == nil {
+		return
+	}
+
+	var button tele.Btn
+	if cloneAdminAuthorized(sender, msbconf.AdminUid) {
+		button = selector.Data("Clone sticker set/克隆贴纸包", CB_CLONE_SET)
+	} else {
+		button = selector.URL("Clone set (Premium)/克隆贴纸包（Premium）", cloneBotURL)
+	}
+	inlineButton := button.Inline()
+	if inlineButton == nil {
+		return
+	}
+
+	row := []tele.InlineButton{*inlineButton}
+	if len(selector.InlineKeyboard) < 1 {
+		selector.InlineKeyboard = append(selector.InlineKeyboard, row)
+		return
+	}
+	selector.InlineKeyboard = append(selector.InlineKeyboard, nil)
+	copy(selector.InlineKeyboard[2:], selector.InlineKeyboard[1:])
+	selector.InlineKeyboard[1] = row
 }
 
 func sendAskTGLinkChoice(c tele.Context) error {

@@ -116,6 +116,11 @@ func handleNoSession(c tele.Context) error {
 			return statePrepareSManage(c)
 		case CB_ADMIN_MANAGE:
 			return enterAdminManage(c)
+		case CB_CLONE_SET:
+			if c.Message() == nil {
+				return sendBadCloneSource(c)
+			}
+			return startClone(c, c.Message().ReplyTo, false)
 		case CB_OK_IMPORT:
 			return confirmImport(c, false)
 		case CB_OK_IMPORT_EMOJI:

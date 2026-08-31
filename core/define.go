@@ -65,6 +65,7 @@ const (
 	CB_CLONE_DEFAULT_TITLE = "clonedefaulttitle"
 	CB_CLONE_REGULAR       = "cloneregular"
 	CB_CLONE_SOURCE_TYPE   = "clonesourcetype"
+	CB_CLONE_SET           = "cloneset"
 )
 
 // Object for quering database for Line Sticker.

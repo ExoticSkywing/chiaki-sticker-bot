@@ -13,16 +13,14 @@
 
 ## 2. 当前阶段
 
-当前进行中阶段：
+当前阶段：
 
-- `/manage` 标题同步修复：`docs/phase-deliveries/2026-08-28-manage-title-sync.md`。代码已通过测试并完成提交推送，待重新构建后的真实 Telegram 标题列表验收。
+- 贴纸选择菜单克隆入口：`docs/phase-deliveries/2026-08-30-sticker-clone-menu-entry.md`。代码、容器健康检查和真实 Telegram 交互均已验收。
 
-最近一个已验收阶段：
+近期已验收阶段：
 
-- 重置部署模板至上游基线阶段
-- 交付包：`docs/phase-deliveries/2026-08-27-deployment-baseline-reset.md`
-- 合并上游上传与压缩包处理修复阶段
-- 交付包：`docs/phase-deliveries/2026-07-15-upstream-upload-pipeline-fixes.md`
+- `/manage` 标题同步修复：`docs/phase-deliveries/2026-08-28-manage-title-sync.md`；
+- 管理员 Telegram 贴纸包复制：`docs/phase-deliveries/2026-08-28-admin-sticker-clone.md`。
 
 当前部署基线：
 
@@ -38,8 +36,9 @@
 - 新建超过 200 个项目的 Custom Emoji 时，会按每包最多 200 个自动拆分并返回全部分包。
 - Telegram 上传媒体会保留或推断扩展名；ZIP 支持中文文件名并过滤无关文件；MP4、MOV、WebM 直接进入 ffmpeg 转换。
 - 上述上传修复与 TGS 透明 GIF 双线路并存，未替换 `MSB_TGS_GIF_BACKEND=auto` 的 lottie-converter/gifski 优先策略。
-- `/clone` 已加入命令菜单，仅管理员可用；直接复用来源贴纸 `file_id` 创建新包，不下载或转码来源文件。真实 Telegram 结果待本阶段验收。
-- `/manage` 修改标题成功后，会同步当前会话、`stickers.tg_title` 和 `line.tg_title`，避免管理列表和搜索结果显示旧标题。
+- `/clone` 已加入命令菜单，仅管理员可用；直接复用来源贴纸 `file_id` 创建新包，不下载或转码来源文件。贴纸操作菜单的第二项也可直接启动该流程。
+- 菜单中的克隆按钮按身份分流：管理员在当前 Bot 直接克隆；普通用户看到 Premium 文案并跳转 `@nebuluxe_bot`。
+- `/manage` 修改标题成功后，会同步当前会话、`stickers.tg_title` 和 `line.tg_title`，避免管理列表和搜索结果显示旧标题；真实 Telegram 验收已通过。
 
 旧宝塔 host-network 部署的历史记录见阶段交付包，不作为当前部署依据。
 
@@ -73,6 +72,8 @@ docs/decisions/                   长期决策，可选
 - `2026-07-13-upstream-custom-emoji-split-merge.md`：合并上游 Custom Emoji 超过 200 个项目时自动拆包的修复，并保留本项目简体中文提示。
 - `2026-07-15-upstream-upload-pipeline-fixes.md`：合并上传扩展名、压缩包过滤、中文 ZIP 文件名和视频 ffmpeg 路由修复，并确认不影响 TGS 透明 GIF 线路。
 - `2026-08-28-admin-sticker-clone.md`：新增管理员专用 Telegram 贴纸包复制能力，直接复用来源 `file_id`。
+- `2026-08-28-manage-title-sync.md`：修复 `/manage` 修改标题后数据库列表仍显示旧标题的问题。
+- `2026-08-30-sticker-clone-menu-entry.md`：在贴纸选择菜单增加管理员直达 clone、普通用户 Premium 跳转入口。
 
 ## 5. 当前待解决问题
 
@@ -86,8 +87,7 @@ docs/decisions/                   长期决策，可选
 - Custom Emoji 自动拆包修复已合并并通过全仓库 Go 测试；仍需甲方在真实 Telegram 环境验证超过 200 个项目的导入。
 - 上传与压缩包处理修复已合并，通过全仓库测试和 MP4 实际转换测试，甲方已完成实际验证并确认结果 OK。
 - Telegram 云端 Bot API 的 20 MB 下载限制已通过独立 Local Bot API 绕开；服务、Webhook、数据库与健康检查均已验证，仍需甲方重发原 45–50 MB ZIP 验证完整下载、解压和 GIF 转换流程。
-- 管理员 `/clone` 已完成代码审查、有限传播延迟重试和单元测试；推送后仍需使用新的目标短名称在真实 Telegram 中确认来源与目标数量一致。
-- `/manage` 标题同步修复已通过全量 Go 测试、竞态测试和差异检查；仍需在真实 Telegram 中确认修改标题后重新打开 `/manage` 列表及 `/search` 均显示新标题。
+- 管理员 `/clone`、贴纸菜单直达入口及 `/manage` 标题同步均已完成真实 Telegram 验收。
 - 后续可补充 smoke test 脚本，自动验证 health、webhook info、commands、WebApp 静态资源。
 
 ## 6. 接棒契约
