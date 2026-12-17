@@ -95,3 +95,64 @@ func TestCloneAdminAuthorized(t *testing.T) {
 		t.Fatal("clone should be disabled when no administrator is configured")
 	}
 }
+
+func TestCloneSourceSetIDSupportsAddEmojiLink(t *testing.T) {
+	got, err := cloneSourceSetID(&tele.Message{Text: "https://t.me/addemoji/tiezhitiezhi0029"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "tiezhitiezhi0029" {
+		t.Fatalf("cloneSourceSetID() = %q, want %q", got, "tiezhitiezhi0029")
+	}
+}
+
+func TestIsBareCustomEmojiMessage(t *testing.T) {
+	// "🐱" is a single astral-plane rune encoded as 2 UTF-16 code units.
+	single := &tele.Message{
+		Text: "🐱",
+		Entities: tele.Entities{{
+			Type:        tele.EntityCustomEmoji,
+			Offset:      0,
+			Length:      2,
+			CustomEmoji: "6201707744907500397",
+		}},
+	}
+	if !isBareCustomEmojiMessage(single) {
+		t.Fatal("expected standalone custom emoji message to match")
+	}
+
+	multiple := &tele.Message{
+		Text: "🐱 🐱",
+		Entities: tele.Entities{
+			{Type: tele.EntityCustomEmoji, Offset: 0, Length: 2, CustomEmoji: "1"},
+			{Type: tele.EntityCustomEmoji, Offset: 3, Length: 2, CustomEmoji: "2"},
+		},
+	}
+	if !isBareCustomEmojiMessage(multiple) {
+		t.Fatal("expected whitespace-separated custom emoji message to match")
+	}
+
+	mixed := &tele.Message{
+		Text: "hi 🐱",
+		Entities: tele.Entities{{
+			Type:        tele.EntityCustomEmoji,
+			Offset:      3,
+			Length:      2,
+			CustomEmoji: "1",
+		}},
+	}
+	if isBareCustomEmojiMessage(mixed) {
+		t.Fatal("expected text containing extra words not to match as bare custom emoji")
+	}
+
+	if isBareCustomEmojiMessage(&tele.Message{Text: "🐱"}) {
+		t.Fatal("expected standard unicode emoji without entity not to match")
+	}
+}
+
+func TestGetSIDFromMessageStripsQuery(t *testing.T) {
+	got := getSIDFromMessage(&tele.Message{Text: "https://t.me/addemoji/tiezhitiezhi0029/?foo=bar"})
+	if got != "tiezhitiezhi0029" {
+		t.Fatalf("getSIDFromMessage() = %q, want tiezhitiezhi0029", got)
+	}
+}

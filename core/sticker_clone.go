@@ -38,7 +38,7 @@ func startClone(c tele.Context, source *tele.Message, stripCommand bool) error {
 	}
 
 	ud := initUserData(c, "clone", cloneStateSource)
-	setID, err := cloneSourceSetID(source, stripCommand)
+	setID, err := resolveCloneSourceSetID(c.Bot(), source, stripCommand)
 	if errors.Is(err, errCloneSourceMissing) {
 		return sendAskCloneSource(c)
 	}
@@ -61,7 +61,7 @@ func waitCloneSource(c tele.Context) error {
 	if ud == nil {
 		return sendNoSessionWarning(c)
 	}
-	setID, err := cloneSourceSetID(c.Message(), false)
+	setID, err := resolveCloneSourceSetID(c.Bot(), c.Message(), false)
 	if err != nil {
 		return sendBadCloneSource(c)
 	}
@@ -223,6 +223,22 @@ func waitCloneID(c tele.Context) error {
 	return nil
 }
 
+func resolveCloneSourceSetID(bot *tele.Bot, message *tele.Message, stripCommand bool) (string, error) {
+	if message != nil && message.Sticker != nil && message.Sticker.SetName != "" {
+		return message.Sticker.SetName, nil
+	}
+	if message != nil && findLink(message.Text) == "" {
+		if id := firstCustomEmojiID(message); id != "" {
+			sticker, err := lookupCustomEmojiSticker(bot, id)
+			if err != nil || sticker == nil || sticker.SetName == "" {
+				return "", errCloneReadFailed
+			}
+			return sticker.SetName, nil
+		}
+	}
+	return cloneSourceSetID(message, stripCommand)
+}
+
 func cloneSourceSetID(message *tele.Message, stripCommand bool) (string, error) {
 	if message == nil {
 		return "", errCloneSourceMissing
@@ -266,13 +282,13 @@ func sendCloneAdminOnly(c tele.Context) error {
 }
 
 func sendAskCloneSource(c tele.Context) error {
-	return c.Send("Send a sticker from the source set, its Telegram share link, or its set ID. /quit\n" +
-		"请发送来源贴图包中的任意贴图、Telegram 分享链接或贴图包 ID。")
+	return c.Send("Send a sticker or custom emoji from the source set, its Telegram share link (addstickers/addemoji), or its set ID. /quit\n" +
+		"请发送来源贴图包/表情包中的任意贴图或自定义表情、Telegram 分享链接（addstickers/addemoji）或贴图包 ID。")
 }
 
 func sendBadCloneSource(c tele.Context) error {
-	return c.Send("Invalid source. Send a Telegram sticker, sticker-set share link, or set ID. /quit\n" +
-		"来源无效，请发送 Telegram 贴图、贴图包分享链接或贴图包 ID。")
+	return c.Send("Invalid source. Send a Telegram sticker, custom emoji, sticker/emoji-set share link, or set ID. /quit\n" +
+		"来源无效，请发送 Telegram 贴图、自定义表情、分享链接或贴图包 ID。")
 }
 
 func sendClonePreparationError(c tele.Context, err error) error {

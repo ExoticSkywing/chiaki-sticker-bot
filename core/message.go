@@ -294,25 +294,40 @@ func insertCloneChoice(selector *tele.ReplyMarkup, sender *tele.User) {
 	selector.InlineKeyboard[1] = row
 }
 
-func sendAskTGLinkChoice(c tele.Context) error {
+func stickerSetURL(setID string, isCustomEmoji bool) string {
+	if isCustomEmoji {
+		return "https://t.me/addemoji/" + setID
+	}
+	return "https://t.me/addstickers/" + setID
+}
+
+func buildTGLinkChoiceMarkup(owned bool, sender *tele.User) *tele.ReplyMarkup {
 	selector := &tele.ReplyMarkup{}
-	btnManu := selector.Data("Download sticker set/下载整个贴图包", CB_DN_WHOLE)
-	btnMan := selector.Data("Manage sticker set/管理这个贴图包", CB_MANAGE)
-	selector.Inline(selector.Row(btnManu), selector.Row(btnMan))
+	btnDownload := selector.Data("Download sticker set/下载整个贴图包", CB_DN_WHOLE)
+	if owned {
+		btnManage := selector.Data("Manage sticker set/管理这个贴图包", CB_MANAGE)
+		selector.Inline(selector.Row(btnDownload), selector.Row(btnManage))
+	} else {
+		btnCancel := selector.Data("Cancel/取消", CB_BYE)
+		selector.Inline(selector.Row(btnDownload), selector.Row(btnCancel))
+	}
+	insertCloneChoice(selector, sender)
+	return selector
+}
+
+func sendAskTGLinkChoice(c tele.Context) error {
+	selector := buildTGLinkChoiceMarkup(true, c.Sender())
 	return c.Reply(`
-You own this sticker set. You can download or manage this sticker set, please select below.
-你拥有这个贴图包. 你可以下载或者管理这个贴图包, 请选择:
+You own this sticker/emoji set. Please choose an action below:
+你拥有这个贴图包/表情包，请选择要执行的操作：
 `, selector)
 }
 
 func sendAskWantSDown(c tele.Context) error {
-	selector := &tele.ReplyMarkup{}
-	btn1 := selector.Data("Yes", CB_DN_WHOLE)
-	btnNo := selector.Data("No", CB_BYE)
-	selector.Inline(selector.Row(btn1), selector.Row(btnNo))
+	selector := buildTGLinkChoiceMarkup(false, c.Sender())
 	return c.Reply(`
-You can download this sticker set. Press Yes to continue.
-你可以下载这个贴图包, 按下 Yes 来继续.
+Please choose what to do with this sticker/emoji set:
+请选择要对此贴图包/表情包执行的操作：
 `, selector)
 }
 
@@ -619,7 +634,7 @@ Success. 成功完成. /start
 	`, ud.lineData.Category,
 		ud.lineData.Id,
 		ud.stickerData.id,
-		"https://t.me/addstickers/"+ud.stickerData.id,
+		stickerSetURL(ud.stickerData.id, ud.stickerData.isCustomEmoji),
 		escapeTagMark(ud.stickerData.title),
 	)
 	return c.Send(msg, tele.ModeHTML)
@@ -646,7 +661,7 @@ TG Title: <a href="%s">%s</a>
 		ud.lineData.Id,
 		ud.stickerData.id,
 		ud.stickerData.stickerSetType,
-		"https://t.me/addstickers/"+ud.stickerData.id,
+		stickerSetURL(ud.stickerData.id, ud.stickerData.isCustomEmoji),
 		escapeTagMark(ud.stickerData.title),
 		optMsg)
 	ud.progress = message
@@ -788,12 +803,12 @@ func sendAskEditChoice(c tele.Context) error {
 
 	return c.Send(fmt.Sprintf(`
 ID: <code>%s</code>
-Title: <a href="https://t.me/addstickers/%s">%s</a>
+Title: <a href="%s">%s</a>
 
 What do you want to edit? Please select below:
 你想要修改贴图包的什么内容? 请选择:`,
 		users.data[c.Sender().ID].stickerData.id,
-		ud.stickerData.id,
+		stickerSetURL(ud.stickerData.id, ud.stickerData.isCustomEmoji),
 		ud.stickerData.title),
 		selector, tele.ModeHTML)
 }
@@ -814,7 +829,21 @@ func sendConfirmDelset(c tele.Context) error {
 }
 
 func sendSFromSS(c tele.Context, ssid string, reply *tele.Message) error {
-	ss, _ := c.Bot().StickerSet(ssid)
+	ss, err := c.Bot().StickerSet(ssid)
+	if err != nil || ss == nil || len(ss.Stickers) == 0 {
+		return err
+	}
+	if ss.Type == tele.StickerCustomEmoji {
+		// Telegram does not allow sendSticker on custom_emoji stickers; sending
+		// the canonical addemoji URL renders Telegram's native pack preview card.
+		link := stickerSetURL(ssid, true)
+		if reply != nil {
+			_, err = c.Bot().Reply(reply, link)
+		} else {
+			err = c.Send(link)
+		}
+		return err
+	}
 	if reply != nil {
 		c.Bot().Reply(reply, &ss.Stickers[0])
 	} else {

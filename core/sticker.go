@@ -4,12 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/rand"
 	"mime"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	log "github.com/sirupsen/logrus"
@@ -19,8 +20,188 @@ import (
 
 var errNoStickerAvailable = errors.New("no sticker available")
 
-const telegramStickerAPIAttempts = 3
-const maxCustomEmojiPerStickerSet = 200
+const (
+	telegramStickerAPIAttempts  = 3
+	maxCustomEmojiPerStickerSet = 200
+	maxTelegramFloodWaitSeconds = 120
+
+	stickerAddBaseInterval      = 150 * time.Millisecond
+	stickerAddFloodBaseInterval = 1 * time.Second
+	stickerAddFloodMaxInterval  = 5 * time.Second
+	stickerAddRecoveryStreak    = 5
+
+	defaultCloneAddConcurrency      = 1
+	maxCloneAddConcurrency          = 5
+	cloneWorkerStagger              = 80 * time.Millisecond
+	slowBadFileFloodThreshold       = 5 * time.Second
+	minSlowBadFileRetryAfterSeconds = 5
+	minAdaptiveBatchSize            = 5
+	maxAdaptiveBatchAttempts        = 5
+)
+
+func isSlowBadFileFlood(elapsed time.Duration, retryAfter int) bool {
+	return elapsed >= slowBadFileFloodThreshold && retryAfter >= minSlowBadFileRetryAfterSeconds
+}
+
+func cloneAddConcurrency() int {
+	raw := strings.TrimSpace(os.Getenv("MSB_CLONE_CONCURRENCY"))
+	if raw == "" {
+		return defaultCloneAddConcurrency
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 {
+		return 1
+	}
+	if n > maxCloneAddConcurrency {
+		return maxCloneAddConcurrency
+	}
+	return n
+}
+
+type stickerCommitPacer struct {
+	baseInterval  time.Duration
+	floodBase     time.Duration
+	maxInterval   time.Duration
+	recoveryAfter int
+
+	minInterval time.Duration
+	cleanStreak int
+}
+
+func newStickerCommitPacer() *stickerCommitPacer {
+	return &stickerCommitPacer{
+		baseInterval:  stickerAddBaseInterval,
+		floodBase:     stickerAddFloodBaseInterval,
+		maxInterval:   stickerAddFloodMaxInterval,
+		recoveryAfter: stickerAddRecoveryStreak,
+		minInterval:   stickerAddBaseInterval,
+	}
+}
+
+// paceDelay returns only the remaining wait needed to honor minInterval, so
+// slower Telegram RPCs do not pay an extra fixed sleep on top of network RTT.
+func (p *stickerCommitPacer) paceDelay(elapsed time.Duration) time.Duration {
+	if elapsed >= p.minInterval {
+		return 0
+	}
+	return p.minInterval - elapsed
+}
+
+func (p *stickerCommitPacer) onSuccess() {
+	p.cleanStreak++
+	if p.minInterval <= p.baseInterval || p.cleanStreak < p.recoveryAfter {
+		return
+	}
+	p.cleanStreak = 0
+	p.minInterval /= 2
+	if p.minInterval < p.baseInterval {
+		p.minInterval = p.baseInterval
+	}
+}
+
+func (p *stickerCommitPacer) onFlood() {
+	p.cleanStreak = 0
+	next := p.minInterval * 2
+	if next < p.floodBase {
+		next = p.floodBase
+	}
+	if next > p.maxInterval {
+		next = p.maxInterval
+	}
+	p.minInterval = next
+}
+
+func floodWaitDuration(retryAfter int, extra time.Duration) time.Duration {
+	sleepSec := retryAfter
+	if sleepSec < 1 {
+		sleepSec = 1
+	}
+	if sleepSec > maxTelegramFloodWaitSeconds {
+		sleepSec = maxTelegramFloodWaitSeconds
+	}
+	return time.Duration(sleepSec)*time.Second + extra
+}
+
+func shouldSkipMediaPreparation(command string) bool {
+	return command == "clone"
+}
+
+type batchCommitResult struct {
+	committed     int
+	errorCount    int
+	failedIndices []int // 1-based positions across the overall sticker list
+}
+
+type cloneRateCoordinator struct {
+	mu            sync.Mutex
+	cooldownUntil time.Time
+	pacer         *stickerCommitPacer
+	nowFn         func() time.Time
+}
+
+func newCloneRateCoordinator() *cloneRateCoordinator {
+	return &cloneRateCoordinator{
+		pacer: newStickerCommitPacer(),
+		nowFn: time.Now,
+	}
+}
+
+func (rc *cloneRateCoordinator) now() time.Time {
+	if rc.nowFn != nil {
+		return rc.nowFn()
+	}
+	return time.Now()
+}
+
+func (rc *cloneRateCoordinator) waitCooldown(ctx context.Context, sleepFn func(time.Duration) error) error {
+	rc.mu.Lock()
+	remaining := rc.cooldownUntil.Sub(rc.now())
+	rc.mu.Unlock()
+	if remaining <= 0 {
+		return nil
+	}
+	return sleepFn(remaining)
+}
+
+func (rc *cloneRateCoordinator) onRealFlood(retryAfter int) {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	until := rc.now().Add(floodWaitDuration(retryAfter, time.Second))
+	if until.After(rc.cooldownUntil) {
+		rc.cooldownUntil = until
+	}
+	rc.pacer.onFlood()
+}
+
+func (rc *cloneRateCoordinator) onSuccess() {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	rc.pacer.onSuccess()
+}
+
+func (rc *cloneRateCoordinator) paceDelay(elapsed time.Duration) time.Duration {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	return rc.pacer.paceDelay(elapsed)
+}
+
+func clonePartialSummaryText(committed int, total int, failedIndices []int) string {
+	sorted := append([]int(nil), failedIndices...)
+	sort.Ints(sorted)
+	const maxListed = 20
+	parts := make([]string, 0, len(sorted))
+	for i, pos := range sorted {
+		if i >= maxListed {
+			parts = append(parts, fmt.Sprintf("... 等共 %d 张", len(sorted)))
+			break
+		}
+		parts = append(parts, fmt.Sprintf("#%d", pos))
+	}
+	listed := strings.Join(parts, ", ")
+	return fmt.Sprintf("已完成克隆（%d/%d 张）。以下序号因源贴纸在 Telegram 服务端暂时不可用或添加失败已跳过：%s\n"+
+		"Clone completed (%d/%d). Skipped unavailable stickers: %s",
+		committed, total, listed, committed, total, listed)
+}
 
 //TODO: Shrink oversized function.
 
@@ -32,8 +213,12 @@ func submitStickerSetAuto(createSet bool, c tele.Context) error {
 	// One editor for the whole submission so every phase shares a single throttle
 	// budget on the same message.
 	pe := newProgressEditor(pText, teleMsg, c)
-	if err := waitImportPreparation(ud, pe); err != nil {
-		return err
+	defer pe.close()
+	skipPrep := shouldSkipMediaPreparation(ud.command)
+	if !skipPrep {
+		if err := waitImportPreparation(ud, pe); err != nil {
+			return err
+		}
 	}
 	if err := sessionContextErr(ud); err != nil {
 		return err
@@ -64,31 +249,40 @@ func submitStickerSetAuto(createSet bool, c tele.Context) error {
 	// Surface conversion progress. The sf.wg.Wait() barriers inside the commit
 	// path below would otherwise stay silent for minutes while animated stickers
 	// transcode, making the bot look stuck on "Preparing stickers".
-	convTotal := len(ud.stickerData.stickers)
-	for i, sf := range ud.stickerData.stickers {
-		if err := sessionContextErr(ud); err != nil {
-			return err
+	// Telegram clone reuses file_id directly without downloading or converting.
+	if !skipPrep {
+		convTotal := len(ud.stickerData.stickers)
+		for i, sf := range ud.stickerData.stickers {
+			if err := sessionContextErr(ud); err != nil {
+				return err
+			}
+			waitStickerConversionProgress(sf, i, convTotal, pe)
 		}
-		waitStickerConversionProgress(sf, i, convTotal, pe)
 	}
 
 	batches := splitStickerSetBatches(ud.stickerData.stickers, createSet, ssType)
 	createdPacks := make([]stickerSetPack, 0, len(batches))
+	totalCommitted := 0
+	var allFailedIndices []int
 	for part, stickers := range batches {
 		name, title := ssName, ssTitle
 		if len(batches) > 1 {
 			name = stickerSetPartName(ssName, part+1)
 			title = stickerSetPartTitle(ssTitle, part+1, len(batches))
 		}
-		errors, err := commitStickerSetAutoBatch(ud, createSet, stickers, part*maxCustomEmojiPerStickerSet, c, name, title, ssType, pe, flCount)
+		res, err := commitStickerSetAutoBatch(ud, createSet, stickers, part*maxCustomEmojiPerStickerSet, c, name, title, ssType, pe, flCount)
 		if err != nil {
 			return err
 		}
-		errorCount += errors
-		createdPacks = append(createdPacks, stickerSetPack{name: name, title: title})
+		errorCount += res.errorCount
+		totalCommitted += res.committed
+		allFailedIndices = append(allFailedIndices, res.failedIndices...)
+		if res.committed > 0 || !createSet {
+			createdPacks = append(createdPacks, stickerSetPack{name: name, title: title})
+		}
 	}
-	if ud.command == "clone" && errorCount > 0 {
-		return fmt.Errorf("clone incomplete: %d sticker(s) could not be added", errorCount)
+	if ud.command == "clone" && totalCommitted == 0 {
+		return fmt.Errorf("clone failed: none of the %d sticker(s) could be added", len(ud.stickerData.stickers))
 	}
 
 	// Tolerate at most 3 errors when importing sticker set.
@@ -111,7 +305,12 @@ func submitStickerSetAuto(createSet bool, c tele.Context) error {
 			}
 		}
 	}
-	pe.setNow("Success! /start")
+	if ud.command == "clone" && len(allFailedIndices) > 0 {
+		pe.setNow(fmt.Sprintf("Success! (%d/%d, %d skipped) /start", totalCommitted, len(ud.stickerData.stickers), len(allFailedIndices)))
+		c.Send(clonePartialSummaryText(totalCommitted, len(ud.stickerData.stickers), allFailedIndices))
+	} else {
+		pe.setNow("Success! /start")
+	}
 	c.Send("如果你喜欢这个bot，可以关注我们更多有趣好玩的频道\n@nebuluxe")
 	for _, pack := range createdPacks {
 		sendSFromSS(c, pack.name, teleMsg)
@@ -171,78 +370,389 @@ func stickerSetPartTitle(title string, part int, total int) string {
 	return string(runes) + suffix
 }
 
-func commitStickerSetAutoBatch(ud *UserData, createSet bool, stickers []*StickerFile, offset int, c tele.Context, ssName string, ssTitle string, ssType string, pe *progressEditor, flCount *int) (int, error) {
+func commitStickerSetAutoBatch(ud *UserData, createSet bool, stickers []*StickerFile, offset int, c tele.Context, ssName string, ssTitle string, ssType string, pe *progressEditor, flCount *int) (batchCommitResult, error) {
+	commitStart := time.Now()
+	startFloods := *flCount
+	isClone := ud.command == "clone"
 	batchCreateSuccess := false
+	batchCount := 0
+	var batchDur time.Duration
+	res := batchCommitResult{}
+	setCreated := !createSet
+
 	if createSet {
-		stopHeartbeat := startUploadHeartbeat(len(stickers), pe)
-		err := createStickerSetBatch(ud.ctx, stickers, c, ssName, ssTitle, ssType)
+		initialBatch := batchCreateExpectedCount(len(stickers))
+		batchStart := time.Now()
+		stopHeartbeat := startUploadHeartbeat(isClone, initialBatch, len(stickers), pe)
+		createdCount, err := createStickerSetBatch(ud.ctx, stickers, c, ssName, ssTitle, ssType, isClone)
 		stopHeartbeat()
+		batchDur = time.Since(batchStart)
 		if err != nil {
 			log.Warnln("sticker.go: Error batch create:", sanitizeErrorText(err))
 			existingCount, exists := existingStickerSetCount(c, ssName)
-			expectedBatchCount := batchCreateExpectedCount(len(stickers))
-			if exists && existingCount >= expectedBatchCount {
+			if exists && createdCount > 0 && existingCount >= createdCount {
 				batchCreateSuccess = true
+				batchCount = existingCount
+			} else if exists && existingCount >= initialBatch {
+				batchCreateSuccess = true
+				batchCount = existingCount
 			} else if exists && existingCount > 0 {
 				if err := deleteStickerSet(c, ssName); err != nil {
-					return 0, fmt.Errorf("batch create partially created sticker set %s with %d/%d stickers, and cleanup failed: %w", ssName, existingCount, expectedBatchCount, err)
+					return res, fmt.Errorf("batch create partially created sticker set %s with %d/%d stickers, and cleanup failed: %w", ssName, existingCount, initialBatch, err)
 				}
 			}
 		} else {
 			batchCreateSuccess = true
+			batchCount = createdCount
 		}
-	}
-
-	errorCount := 0
-	for index, sf := range stickers {
-		if err := sessionContextErr(ud); err != nil {
-			return errorCount, err
-		}
-		if batchCreateSuccess && index < batchCreateExpectedCount(len(stickers)) {
-			continue
-		}
-		if createSet && index == 0 {
-			if err := createStickerSet(false, sf, c, ssName, ssTitle, ssType); err != nil {
-				return errorCount, err
+		if batchCreateSuccess {
+			setCreated = true
+			res.committed = batchCount
+			if batchCount < len(stickers) {
+				pe.set(progressBarText(offset+batchCount, len(ud.stickerData.stickers)))
 			}
-			continue
-		}
-
-		pe.set(progressBarText(offset+index+1, len(ud.stickerData.stickers)))
-		if err := commitSingleticker(offset+index, flCount, false, sf, c, ud.stickerData, ssName, ssType); err != nil {
-			log.Warnln("execAutoCommit: a sticker failed to add.", err)
-			sendOneStickerFailedToAdd(c, offset+index, err)
-			errorCount++
-		}
-		if *flCount == 1 {
-			time.Sleep(time.Duration(10+rand.Intn(10)) * time.Second)
-		} else if *flCount > 1 {
-			time.Sleep(time.Duration(60+rand.Intn(10)) * time.Second)
 		}
 	}
-	return errorCount, nil
+
+	singleCount := 0
+	var singleDur time.Duration
+	startIndex := 0
+	if batchCreateSuccess {
+		startIndex = batchCount
+	}
+
+	// Ensure the sticker set exists before launching concurrent clone workers.
+	// In clone mode, if leading stickers are unavailable on Telegram's side,
+	// skip them and create the set with the first healthy sticker.
+	for createSet && !setCreated && startIndex < len(stickers) {
+		if err := sessionContextErr(ud); err != nil {
+			return res, err
+		}
+		sf := stickers[startIndex]
+		pe.set(progressBarText(offset+startIndex+1, len(ud.stickerData.stickers)))
+		if err := createStickerSet(false, sf, c, ssName, ssTitle, ssType); err != nil {
+			if isClone && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+				log.Warnf("clone: failed creating set with leading sticker #%d, skipping: %s", offset+startIndex+1, sanitizeErrorText(err))
+				res.errorCount++
+				res.failedIndices = append(res.failedIndices, offset+startIndex+1)
+				startIndex++
+				continue
+			}
+			return res, err
+		}
+		setCreated = true
+		res.committed++
+		startIndex++
+	}
+
+	remainingIndices := make([]int, 0, len(stickers)-startIndex)
+	for index := startIndex; index < len(stickers); index++ {
+		remainingIndices = append(remainingIndices, index)
+	}
+
+	concurrency := 1
+	if isClone && len(remainingIndices) > 1 {
+		concurrency = cloneAddConcurrency()
+	}
+
+	if concurrency > 1 {
+		coordinator := newCloneRateCoordinator()
+		var flMu sync.Mutex
+		var warnOnce sync.Once
+		baseDone := startIndex
+
+		committed, failedLocal, dur, count, fatalErr := runConcurrentStickerCommits(
+			ud.ctx,
+			remainingIndices,
+			concurrency,
+			cloneWorkerStagger,
+			coordinator,
+			func(index int) (time.Duration, error) {
+				sf := stickers[index]
+				singleStart := time.Now()
+				err := commitSingleticker(ud.ctx, offset+index, false, sf, c, ud.stickerData, ssName, ssType, singleCommitHooks{
+					expectedCount: 0, // Never use count-based reconciliation with concurrent adders.
+					recordFlood: func(retryAfter int, slow bool) int {
+						flMu.Lock()
+						*flCount += 1
+						cnt := *flCount
+						flMu.Unlock()
+						if !slow {
+							coordinator.onRealFlood(retryAfter)
+						}
+						return cnt
+					},
+					sendFloodWarn: func() {
+						warnOnce.Do(func() { sendFLWarning(c) })
+					},
+				})
+				return time.Since(singleStart), err
+			},
+			func(processed int) {
+				pe.set(progressBarText(offset+baseDone+processed, len(ud.stickerData.stickers)))
+			},
+			func(d time.Duration) error {
+				return sleepWithContext(ud.ctx, d)
+			},
+		)
+		res.committed += committed
+		res.errorCount += len(failedLocal)
+		for _, idx := range failedLocal {
+			res.failedIndices = append(res.failedIndices, offset+idx+1)
+		}
+		sort.Ints(res.failedIndices)
+		singleDur += dur
+		singleCount += count
+		if fatalErr != nil {
+			return res, fatalErr
+		}
+	} else {
+		pacer := newStickerCommitPacer()
+		for posInRemaining, index := range remainingIndices {
+			if err := sessionContextErr(ud); err != nil {
+				return res, err
+			}
+			sf := stickers[index]
+			pe.set(progressBarText(offset+index+1, len(ud.stickerData.stickers)))
+			realFloodHit := false
+			expectedCount := 0
+			if createSet {
+				expectedCount = res.committed + 1
+			}
+			singleStart := time.Now()
+			err := commitSingleticker(ud.ctx, offset+index, false, sf, c, ud.stickerData, ssName, ssType, singleCommitHooks{
+				expectedCount: expectedCount,
+				recordFlood: func(retryAfter int, slow bool) int {
+					*flCount += 1
+					if !slow {
+						realFloodHit = true
+					}
+					return *flCount
+				},
+				sendFloodWarn: func() {
+					sendFLWarning(c)
+				},
+			})
+			callElapsed := time.Since(singleStart)
+			singleDur += callElapsed
+			singleCount++
+
+			if err != nil {
+				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+					return res, err
+				}
+				log.Warnln("execAutoCommit: a sticker failed to add.", sanitizeErrorText(err))
+				if !isClone {
+					sendOneStickerFailedToAdd(c, offset+index, err)
+				}
+				res.errorCount++
+				res.failedIndices = append(res.failedIndices, offset+index+1)
+			} else {
+				res.committed++
+			}
+
+			if realFloodHit {
+				pacer.onFlood()
+			} else if err == nil {
+				pacer.onSuccess()
+			}
+
+			if posInRemaining+1 < len(remainingIndices) {
+				if delay := pacer.paceDelay(callElapsed); delay > 0 {
+					if sleepErr := sleepWithContext(ud.ctx, delay); sleepErr != nil {
+						return res, sleepErr
+					}
+				}
+			}
+		}
+	}
+
+	var avgSingle time.Duration
+	if singleCount > 0 {
+		avgSingle = singleDur / time.Duration(singleCount)
+	}
+	log.WithFields(log.Fields{
+		"command":      ud.command,
+		"set":          ssName,
+		"total":        len(stickers),
+		"committed":    res.committed,
+		"batchCount":   batchCount,
+		"batchSuccess": batchCreateSuccess,
+		"batchDur":     batchDur.Truncate(time.Millisecond),
+		"concurrency":  concurrency,
+		"singleCount":  singleCount,
+		"singleDur":    singleDur.Truncate(time.Millisecond),
+		"avgSingleDur": avgSingle.Truncate(time.Millisecond),
+		"floods":       *flCount - startFloods,
+		"errors":       res.errorCount,
+		"totalDur":     time.Since(commitStart).Truncate(time.Millisecond),
+	}).Info("Sticker set commit summary.")
+
+	return res, nil
+}
+
+func runConcurrentStickerCommits(
+	ctx context.Context,
+	indices []int,
+	concurrency int,
+	stagger time.Duration,
+	coordinator *cloneRateCoordinator,
+	commitFn func(index int) (time.Duration, error),
+	onProgress func(processed int),
+	sleepFn func(time.Duration) error,
+) (committed int, failedIndices []int, singleDur time.Duration, singleCount int, fatalErr error) {
+	if concurrency < 1 {
+		concurrency = 1
+	}
+	if concurrency > len(indices) {
+		concurrency = len(indices)
+	}
+	if coordinator == nil {
+		coordinator = newCloneRateCoordinator()
+	}
+
+	jobs := make(chan int, len(indices))
+	for _, idx := range indices {
+		jobs <- idx
+	}
+	close(jobs)
+
+	var statsMu sync.Mutex
+	processed := 0
+	var wg sync.WaitGroup
+
+	for w := 0; w < concurrency; w++ {
+		workerID := w
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if workerID > 0 && stagger > 0 {
+				if err := sleepFn(time.Duration(workerID) * stagger); err != nil {
+					statsMu.Lock()
+					if fatalErr == nil {
+						fatalErr = err
+					}
+					statsMu.Unlock()
+					return
+				}
+			}
+			for index := range jobs {
+				if ctx != nil {
+					if err := ctx.Err(); err != nil {
+						statsMu.Lock()
+						if fatalErr == nil {
+							fatalErr = err
+						}
+						statsMu.Unlock()
+						return
+					}
+				}
+				statsMu.Lock()
+				hasFatal := fatalErr != nil
+				statsMu.Unlock()
+				if hasFatal {
+					return
+				}
+
+				if err := coordinator.waitCooldown(ctx, sleepFn); err != nil {
+					statsMu.Lock()
+					if fatalErr == nil {
+						fatalErr = err
+					}
+					statsMu.Unlock()
+					return
+				}
+
+				elapsed, err := commitFn(index)
+				isFatal := errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+
+				statsMu.Lock()
+				singleDur += elapsed
+				singleCount++
+				processed++
+				curProcessed := processed
+				if isFatal {
+					if fatalErr == nil {
+						fatalErr = err
+					}
+				} else if err != nil {
+					failedIndices = append(failedIndices, index)
+				} else {
+					committed++
+				}
+				statsMu.Unlock()
+
+				if onProgress != nil {
+					onProgress(curProcessed)
+				}
+				if isFatal {
+					return
+				}
+				if err == nil {
+					coordinator.onSuccess()
+				}
+				if delay := coordinator.paceDelay(elapsed); delay > 0 {
+					if sleepErr := sleepFn(delay); sleepErr != nil {
+						statsMu.Lock()
+						if fatalErr == nil {
+							fatalErr = sleepErr
+						}
+						statsMu.Unlock()
+						return
+					}
+				}
+			}
+		}()
+	}
+
+	wg.Wait()
+	sort.Ints(failedIndices)
+	return committed, failedIndices, singleDur, singleCount, fatalErr
+}
+
+func uploadHeartbeatText(isClone bool, batchCount int, total int, elapsed time.Duration) string {
+	action := "Uploading to Telegram / 上传中..."
+	if isClone {
+		action = "Cloning to Telegram / 克隆中..."
+	}
+	elapsed = elapsed.Truncate(time.Second)
+	if total > batchCount && batchCount > 0 {
+		return fmt.Sprintf("<code>%s\n       batch %d of %d stickers, %s elapsed</code>",
+			action, batchCount, total, elapsed)
+	}
+	return fmt.Sprintf("<code>%s\n       %d stickers, %s elapsed</code>",
+		action, total, elapsed)
 }
 
 // createStickerSetBatch uploads up to 50 files in a single API call and may retry
 // it, with no intermediate signal of its own. Without a heartbeat the message sits
 // on the last conversion count for minutes and reads as stuck.
-func startUploadHeartbeat(count int, pe *progressEditor) func() {
+func startUploadHeartbeat(isClone bool, batchCount int, total int, pe *progressEditor) func() {
 	done := make(chan struct{})
+	var stopOnce sync.Once
+	var wg sync.WaitGroup
+	started := time.Now()
+	pe.set(uploadHeartbeatText(isClone, batchCount, total, 0))
+	wg.Add(1)
 	go func() {
-		started := time.Now()
-		ticker := time.NewTicker(5 * time.Second)
+		defer wg.Done()
+		ticker := time.NewTicker(progressEditInterval)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-done:
 				return
 			case <-ticker.C:
-				pe.set(fmt.Sprintf("<code>Uploading to Telegram / 上傳中...\n       %d stickers, %s elapsed</code>",
-					count, time.Since(started).Truncate(time.Second)))
+				pe.set(uploadHeartbeatText(isClone, batchCount, total, time.Since(started)))
 			}
 		}
 	}()
-	return func() { close(done) }
+	return func() {
+		stopOnce.Do(func() {
+			close(done)
+			wg.Wait()
+		})
+	}
 }
 
 func sessionContextErr(ud *UserData) error {
@@ -330,12 +840,24 @@ func submitStickerManual(createSet bool, pos int, emojis []string, keywords []st
 				<-ud.commitChans[pos-1]
 			}
 
-			err = commitSingleticker(pos, &ud.stickerData.flCount, false, sf, c, ud.stickerData, name, ssType)
+			start := time.Now()
+			err = commitSingleticker(ud.ctx, pos, false, sf, c, ud.stickerData, name, ssType, singleCommitHooks{
+				recordFlood: func(retryAfter int, slow bool) int {
+					ud.stickerData.flCount += 1
+					return ud.stickerData.flCount
+				},
+				sendFloodWarn: func() {
+					sendFLWarning(c)
+				},
+			})
 			if err != nil {
 				sendOneStickerFailedToAdd(c, pos, err)
 				log.Warnln("execEmojiAssign: a sticker failed to add: ", err)
 			} else {
 				ud.stickerData.cAmount += 1
+				if remaining := stickerAddBaseInterval - time.Since(start); remaining > 0 {
+					_ = sleepWithContext(ud.ctx, remaining)
+				}
 			}
 
 			if pos+1 == ud.stickerData.lAmount {
@@ -549,6 +1071,10 @@ func reconcileOccupiedBatchCreate(c tele.Context, createErr error, name string, 
 }
 
 func reconcileCreatedStickerSet(c tele.Context, name string, stickerCount int) bool {
+	return reconcileCreatedStickerSetCtx(context.Background(), c, name, stickerCount)
+}
+
+func reconcileCreatedStickerSetCtx(ctx context.Context, c tele.Context, name string, stickerCount int) bool {
 	if stickerCount <= 0 {
 		return false
 	}
@@ -556,6 +1082,9 @@ func reconcileCreatedStickerSet(c tele.Context, name string, stickerCount int) b
 	expectedCount := batchCreateExpectedCount(stickerCount)
 
 	for i := 0; i < 5; i++ {
+		if ctx != nil && ctx.Err() != nil {
+			return false
+		}
 		gotCount, ok := existingStickerSetCount(c, name)
 		if ok {
 			if gotCount >= expectedCount {
@@ -566,7 +1095,9 @@ func reconcileCreatedStickerSet(c tele.Context, name string, stickerCount int) b
 			return false
 		}
 		if i < 4 {
-			time.Sleep(2 * time.Second)
+			if err := sleepWithContext(ctx, 2*time.Second); err != nil {
+				return false
+			}
 		}
 	}
 
@@ -615,21 +1146,22 @@ func deleteStickerSet(c tele.Context, name string) error {
 
 // Create sticker set with multiple StickerFile.
 // API 7.2 feature, consider it experimental.
-// If it still fails after retry, return error and let caller try conventional way.
-func createStickerSetBatch(ctx context.Context, sfs []*StickerFile, c tele.Context, name string, title string, ssType string) error {
+// If it still fails after retry (and optional adaptive shrinking for clone),
+// return error and let caller try conventional way.
+func createStickerSetBatch(ctx context.Context, sfs []*StickerFile, c tele.Context, name string, title string, ssType string, allowShrink bool) (int, error) {
 	var inputs []tele.InputSticker
 	log.Debugln("createStickerSetBatch: attempting, batch creation:", name)
 
 	for i, sf := range sfs {
 		if ctx != nil {
 			if err := ctx.Err(); err != nil {
-				return err
+				return 0, err
 			}
 		}
 		sf.wg.Wait()
 		file := sf.cPath
 		if err := validateStickerInput(sf, file); err != nil {
-			return err
+			return 0, err
 		}
 		input := tele.InputSticker{
 			Emojis:   sf.emojis,
@@ -652,38 +1184,165 @@ func createStickerSetBatch(ctx context.Context, sfs []*StickerFile, c tele.Conte
 
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
-			return err
+			return 0, err
 		}
 	}
+	return executeBatchCreateWithRetry(
+		ctx,
+		name,
+		len(inputs),
+		allowShrink,
+		func(count int) error {
+			// telebot.CreateStickerSet mutates file:// entries into attach://
+			// in place; copy per attempt so retries keep the original paths.
+			attemptInputs := append([]tele.InputSticker(nil), inputs[:count]...)
+			return c.Bot().CreateStickerSet(c.Recipient(), attemptInputs, name, title, ssType)
+		},
+		func() (int, bool) {
+			return existingStickerSetCount(c, name)
+		},
+		func(expectedCount int) bool {
+			return reconcileCreatedStickerSetCtx(ctx, c, name, expectedCount)
+		},
+		func(d time.Duration) error {
+			return sleepWithContext(ctx, d)
+		},
+		time.Now,
+	)
+}
+
+func executeBatchCreateWithRetry(
+	ctx context.Context,
+	name string,
+	initialCount int,
+	allowShrink bool,
+	createFn func(count int) error,
+	lookupCountFn func() (int, bool),
+	reconcileFn func(expectedCount int) bool,
+	sleepFn func(time.Duration) error,
+	nowFn func() time.Time,
+) (int, error) {
+	if initialCount <= 0 {
+		return 0, errNoStickerAvailable
+	}
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+
+	var floodErr tele.FloodError
 	var lastErr error
-	for i := 0; i < telegramStickerAPIAttempts; i++ {
+	size := initialCount
+	sameSizeFloods := 0
+	retryableErrs := 0
+
+	for attempt := 0; attempt < maxAdaptiveBatchAttempts; attempt++ {
 		if ctx != nil {
 			if err := ctx.Err(); err != nil {
-				return err
+				return 0, err
 			}
 		}
-		err := c.Bot().CreateStickerSet(c.Recipient(), inputs, name, title, ssType)
+
+		start := nowFn()
+		err := createFn(size)
+		elapsed := nowFn().Sub(start)
 		if err == nil {
-			return nil
+			return size, nil
 		}
 		lastErr = err
-		if reconcileCreatedStickerSet(c, name, len(inputs)) {
+
+		if errors.As(err, &floodErr) {
+			if gotCount, ok := lookupCountFn(); ok {
+				if gotCount >= size {
+					log.Warnf("createStickerSetBatch: create returned 429, but set:%s already has %d/%d stickers; treating as success: %s", name, gotCount, size, sanitizeErrorText(err))
+					return gotCount, nil
+				}
+				log.Warnf("createStickerSetBatch: create returned 429 and partial set:%s exists with %d/%d stickers: %s", name, gotCount, size, sanitizeErrorText(err))
+				return gotCount, err
+			}
+
+			slowFlood := isSlowBadFileFlood(elapsed, floodErr.RetryAfter)
+			// TDLib/Local Bot API returns a slow (~8-12s) 429 retry-after-8 when a
+			// cloned batch includes a source file_id that is unavailable on Telegram.
+			// Halving the batch isolates around bad source stickers without burning
+			// repeated full-batch retries.
+			if allowShrink && slowFlood {
+				if size >= minAdaptiveBatchSize*2 && attempt < maxAdaptiveBatchAttempts-1 {
+					nextSize := size / 2
+					log.Warnf("createStickerSetBatch: slow 429 (%s) on %d stickers, shrinking batch to %d: %s", elapsed.Truncate(time.Millisecond), size, nextSize, sanitizeErrorText(err))
+					size = nextSize
+					sameSizeFloods = 0
+					continue
+				}
+				break
+			}
+
+			if allowShrink && sameSizeFloods >= 1 {
+				if size >= minAdaptiveBatchSize*2 && attempt < maxAdaptiveBatchAttempts-1 {
+					sleepTime := floodWaitDuration(floodErr.RetryAfter, 0)
+					nextSize := size / 2
+					log.Warnf("createStickerSetBatch: repeated 429 on %d stickers, sleeping %s then shrinking batch to %d: %s", size, sleepTime, nextSize, sanitizeErrorText(err))
+					if sleepErr := sleepFn(sleepTime); sleepErr != nil {
+						return 0, sleepErr
+					}
+					if gotCount, ok := lookupCountFn(); ok {
+						if gotCount >= size {
+							return gotCount, nil
+						}
+						return gotCount, err
+					}
+					size = nextSize
+					sameSizeFloods = 0
+					continue
+				}
+				break
+			}
+
+			if (!allowShrink && sameSizeFloods >= telegramStickerAPIAttempts-1) || attempt == maxAdaptiveBatchAttempts-1 {
+				break
+			}
+			sameSizeFloods++
+			sleepTime := floodWaitDuration(floodErr.RetryAfter, 0)
+			log.Warnf("createStickerSetBatch: flood limit on %d stickers, sleeping %s before retry (attempt %d/%d): %s", size, sleepTime, attempt+1, maxAdaptiveBatchAttempts, sanitizeErrorText(err))
+			if sleepErr := sleepFn(sleepTime); sleepErr != nil {
+				return 0, sleepErr
+			}
+			// Re-check once after sleeping in case the previous create finished
+			// asynchronously while Telegram reported a flood limit.
+			if gotCount, ok := lookupCountFn(); ok {
+				if gotCount >= size {
+					log.Warnf("createStickerSetBatch: set:%s appeared with %d/%d stickers during flood wait; treating as success.", name, gotCount, size)
+					return gotCount, nil
+				}
+				log.Warnf("createStickerSetBatch: partial set:%s appeared with %d/%d stickers during flood wait.", name, gotCount, size)
+				return gotCount, err
+			}
+			continue
+		}
+
+		if reconcileFn(size) {
 			log.Warnf("createStickerSetBatch: create returned error, but set exists; treating as success: %s", sanitizeErrorText(err))
-			return nil
+			return size, nil
 		}
 		if !isRetryableTelegramWriteError(err) {
-			return err
+			return 0, err
 		}
-		if i == telegramStickerAPIAttempts-1 {
+		if retryableErrs >= telegramStickerAPIAttempts-1 || attempt == maxAdaptiveBatchAttempts-1 {
 			break
 		}
-		sleepTime := telegramStickerRetryDelay(i)
-		log.Warnf("createStickerSetBatch: retryable Telegram error, sleeping %s (attempt %d/%d): %s", sleepTime, i+1, telegramStickerAPIAttempts, sanitizeErrorText(err))
-		if err := sleepWithContext(ctx, sleepTime); err != nil {
-			return err
+		sleepTime := telegramStickerRetryDelay(retryableErrs)
+		retryableErrs++
+		log.Warnf("createStickerSetBatch: retryable Telegram error, sleeping %s (attempt %d/%d): %s", sleepTime, retryableErrs, telegramStickerAPIAttempts, sanitizeErrorText(err))
+		if sleepErr := sleepFn(sleepTime); sleepErr != nil {
+			return 0, sleepErr
 		}
 	}
-	return fmt.Errorf("createStickerSetBatch: exceeded retry limit: %w", lastErr)
+	return 0, fmt.Errorf("createStickerSetBatch: exceeded retry limit: %w", lastErr)
+}
+
+type singleCommitHooks struct {
+	expectedCount int
+	recordFlood   func(retryAfter int, slow bool) int
+	sendFloodWarn func()
 }
 
 // Commit single sticker, retry happens inside this function.
@@ -700,7 +1359,7 @@ func effectiveRecipient(c tele.Context, sd *StickerData) tele.Recipient {
 	return c.Recipient()
 }
 
-func commitSingleticker(pos int, flCount *int, safeMode bool, sf *StickerFile, c tele.Context, sd *StickerData, name string, ssType string) error {
+func commitSingleticker(ctx context.Context, pos int, safeMode bool, sf *StickerFile, c tele.Context, sd *StickerData, name string, ssType string, hooks singleCommitHooks) error {
 	var err error
 	var floodErr tele.FloodError
 	var file string
@@ -723,14 +1382,22 @@ func commitSingleticker(pos int, flCount *int, safeMode bool, sf *StickerFile, c
 	}
 
 	log.Debugln("commitSingleticker: attempting, sticker file path:", sf.cPath)
+	emojis := sf.emojis
+	isFileID := sf.fileID != ""
+	slowFloodHits := 0
 	// Retry loop.
 	// For each sticker, retry at most 2 times, means 3 commit attempts in total.
-	for i := 0; i < 3; i++ {
+	for i := 0; i < telegramStickerAPIAttempts; i++ {
+		if ctx != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
+		}
 		input := tele.InputSticker{
-			Emojis:   sf.emojis,
+			Emojis:   emojis,
 			Keywords: sf.keywords,
 		}
-		if sf.fileID != "" {
+		if isFileID {
 			input.Sticker = sf.fileID
 			input.Format = sf.format
 		} else {
@@ -738,51 +1405,59 @@ func commitSingleticker(pos int, flCount *int, safeMode bool, sf *StickerFile, c
 			input.Format = guessInputStickerFormat(file)
 		}
 
+		attemptStart := time.Now()
 		err = c.Bot().AddSticker(effectiveRecipient(c, sd), input, name)
+		attemptElapsed := time.Since(attemptStart)
 		if err == nil {
-			// Telegram applies a separate, per-set flood limit to rapid
-			// addStickerToSet calls independent of our overall API rate limit.
-			// Pace ourselves proactively instead of only backing off after
-			// already tripping it.
-			time.Sleep(150 * time.Millisecond)
 			return nil
 		}
 
-		log.Errorf("commit sticker error:%s for set:%s.", err, name)
-		// This flood limit error only happens to a specific user at a specific time.
-		// It is "fake" most of time, since TDLib in API Server will automatically retry.
-		// However, API always return 429.
-		// Since API side will always do retry at TDLib level, message_id was also being kept so
-		// no position shift will happen.
-		// Flood limit error could be probably ignored.
+		log.Errorf("commit sticker error:%s for set:%s.", sanitizeErrorText(err), name)
 		if errors.As(err, &floodErr) {
-			// This reflects the retry count for entire SS.
-			*flCount += 1
-			log.Warnf("commitSticker: Flood limit encountered for user:%d, set:%s, count:%d, pos:%d", c.Sender().ID, name, *flCount, pos)
-			log.Warnln("commitSticker: commit sticker retry after: ", floodErr.RetryAfter)
-			if *flCount == 2 {
-				sendFLWarning(c)
+			isSlowBadFile := isFileID && isSlowBadFileFlood(attemptElapsed, floodErr.RetryAfter)
+			count := 0
+			if hooks.recordFlood != nil {
+				count = hooks.recordFlood(floodErr.RetryAfter, isSlowBadFile)
+			}
+			log.Warnf("commitSticker: Flood limit encountered for user:%d, set:%s, count:%d, pos:%d, retryAfter:%ds, elapsed:%s, slowBadFile:%v",
+				c.Sender().ID, name, count, pos, floodErr.RetryAfter, attemptElapsed.Truncate(time.Millisecond), isSlowBadFile)
+			if !isSlowBadFile && count == 2 && hooks.sendFloodWarn != nil {
+				hooks.sendFloodWarn()
 			}
 
-			//Sleep
-			if floodErr.RetryAfter > 60 {
-				log.Error("RA too long! Telegram's bug? Attempt to sleep for 120 seconds.")
-				time.Sleep(120 * time.Second)
-			} else {
-				extraRA := *flCount * 15
-				log.Warnf("Sleeping for %d seconds due to FL.", floodErr.RetryAfter+extraRA)
-				time.Sleep(time.Duration(floodErr.RetryAfter+extraRA) * time.Second)
+			if hooks.expectedCount > 0 {
+				if gotCount, ok := existingStickerSetCount(c, name); ok && gotCount >= hooks.expectedCount {
+					log.Warnf("commitSticker: 429 returned, but set:%s already reached %d/%d stickers; treating as success.", name, gotCount, hooks.expectedCount)
+					return nil
+				}
 			}
 
-			log.Warnf("Woken up from RA sleep. ignoring this error. user:%d, set:%s, count:%d, pos:%d", c.Sender().ID, name, *flCount, pos)
+			if isSlowBadFile {
+				slowFloodHits++
+				// Two consecutive slow (>=5s) 429 responses on the same file_id
+				// indicate a Telegram-side unavailable source file rather than a
+				// transient rate limit; stop early instead of burning a 3rd cycle.
+				if slowFloodHits >= 2 {
+					log.Warnf("commitSticker: repeated slow 429 for file_id at pos:%d, treating source sticker as unavailable.", pos)
+					break
+				}
+			}
 
-			//According to collected logs, exceeding 2 flood counts will sometimes cause api server to stop auto retrying.
-			//Hence, we do retry here, else, break retry loop.
-			if *flCount > 2 {
-				continue
-			} else {
+			if i == telegramStickerAPIAttempts-1 {
 				break
 			}
+			sleepTime := floodWaitDuration(floodErr.RetryAfter, time.Second)
+			log.Warnf("commitSticker: sleeping %s due to flood limit (attempt %d/%d).", sleepTime, i+1, telegramStickerAPIAttempts)
+			if sleepErr := sleepWithContext(ctx, sleepTime); sleepErr != nil {
+				return sleepErr
+			}
+			if hooks.expectedCount > 0 {
+				if gotCount, ok := existingStickerSetCount(c, name); ok && gotCount >= hooks.expectedCount {
+					log.Warnf("commitSticker: set:%s reached %d/%d stickers during flood wait; treating as success.", name, gotCount, hooks.expectedCount)
+					return nil
+				}
+			}
+			continue
 
 		} else if strings.Contains(strings.ToLower(err.Error()), "video_long") {
 			// Redo with safe mode on.
@@ -791,18 +1466,19 @@ func commitSingleticker(pos int, flCount *int, safeMode bool, sf *StickerFile, c
 			if safeMode {
 				log.Error("safe mode DID NOT resolve video_long problem.")
 				return err
-			} else {
-				log.Warnln("returned video_long, attempting safe mode.")
-				return commitSingleticker(pos, flCount, true, sf, c, sd, name, ssType)
 			}
+			log.Warnln("returned video_long, attempting safe mode.")
+			return commitSingleticker(ctx, pos, true, sf, c, sd, name, ssType, hooks)
 		} else if strings.Contains(err.Error(), "invalid sticker emojis") {
 			log.Warn("commitSticker: invalid emoji, resetting to a star emoji and retrying...")
-			input.Emojis = []string{"⭐️"}
+			emojis = []string{"⭐️"}
 		} else if isStickerSetNotReadyError(err) {
-			if i < 2 {
+			if i < telegramStickerAPIAttempts-1 {
 				sleepTime := time.Duration(i+1) * time.Second
-				log.Warnf("commitSticker: sticker set is not ready yet, retrying after %s (attempt %d/%d)", sleepTime, i+1, 3)
-				time.Sleep(sleepTime)
+				log.Warnf("commitSticker: sticker set is not ready yet, retrying after %s (attempt %d/%d)", sleepTime, i+1, telegramStickerAPIAttempts)
+				if sleepErr := sleepWithContext(ctx, sleepTime); sleepErr != nil {
+					return sleepErr
+				}
 				continue
 			}
 			return err
@@ -812,16 +1488,16 @@ func commitSingleticker(pos int, flCount *int, safeMode bool, sf *StickerFile, c
 		} else {
 			// Handle unknown error here.
 			// We simply retry for 2 more times with 5 sec interval.
-			log.Warnln("commitSticker: retrying... cause:", err)
-			time.Sleep(5 * time.Second)
+			log.Warnln("commitSticker: retrying... cause:", sanitizeErrorText(err))
+			if i < telegramStickerAPIAttempts-1 {
+				if sleepErr := sleepWithContext(ctx, 5*time.Second); sleepErr != nil {
+					return sleepErr
+				}
+			}
 		}
 	}
 
 	log.Warn("commitSticker: too many retries")
-	if errors.As(err, &floodErr) {
-		log.Warn("commitSticker: reached max retry for flood limit, assume success.")
-		return nil
-	}
 	return err
 }
 

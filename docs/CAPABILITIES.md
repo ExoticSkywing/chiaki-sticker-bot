@@ -9,6 +9,7 @@
 - 本地/宝塔 MySQL schema 初始化：可用 `scripts/init-db-schema.sh` 从 `.env` 读取 `DB_ADDR`、`DB_USER`、`DB_NAME`、`DB_PASS` 并幂等初始化所需表和 `DB_VER=7`；详情见 `docs/phase-deliveries/2026-07-07-db-schema-init-script.md`。
 - TGS 透明 GIF 转换：`.tgs -> gif` 默认 `MSB_TGS_GIF_BACKEND=auto`，优先 lottie-converter + gifski，失败回退 rlottie-python，已解决官方 TGS 转 GIF 黑底问题；详情见 `docs/phase-deliveries/2026-07-07-tgs-transparent-gif-backend.md`。
 - 用户交互中文简体化：Telegram bot 回复/按钮/进度/错误提示与 WebApp 用户可见中文已切换为简体，功能逻辑不变；详情见 `docs/phase-deliveries/2026-07-08-user-facing-simplified-chinese.md`。
+- 贴纸/表情包克隆与容错加速：管理员可通过 `/clone`、贴纸/Custom Emoji 消息直发或 `t.me/addstickers` / `t.me/addemoji` 链接一键克隆（复用 `file_id`、异步进度条、动态最小间隔、批建 `429` 重试与坏图二分缩批、跳过源端不可用贴纸并汇总序号、Custom Emoji 自动输出 `addemoji` 链接与原生预览、默认串行可通过 `MSB_CLONE_CONCURRENCY=1..5` 调整）；详情见 `docs/phase-deliveries/2026-12-17-clone-pipeline-and-custom-emoji.md`。
 <!-- LPD:CAPABILITIES:END -->
 
 ## 待验证能力

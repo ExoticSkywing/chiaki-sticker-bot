@@ -54,3 +54,38 @@ func TestInsertCloneChoiceUsesPremiumBotLinkForNonAdmin(t *testing.T) {
 		t.Fatalf("non-admin clone label = %q", got.Text)
 	}
 }
+
+func TestBuildTGLinkChoiceMarkupIncludesCloneButton(t *testing.T) {
+	previousAdminUID := msbconf.AdminUid
+	msbconf.AdminUid = 12345
+	defer func() { msbconf.AdminUid = previousAdminUID }()
+
+	adminUnowned := buildTGLinkChoiceMarkup(false, &tele.User{ID: msbconf.AdminUid})
+	if len(adminUnowned.InlineKeyboard) != 3 {
+		t.Fatalf("admin unowned rows = %d, want 3", len(adminUnowned.InlineKeyboard))
+	}
+	if adminUnowned.InlineKeyboard[0][0].Unique != CB_DN_WHOLE ||
+		adminUnowned.InlineKeyboard[1][0].Unique != CB_CLONE_SET ||
+		adminUnowned.InlineKeyboard[2][0].Unique != CB_BYE {
+		t.Fatalf("unexpected admin unowned buttons: %+v", adminUnowned.InlineKeyboard)
+	}
+
+	userOwned := buildTGLinkChoiceMarkup(true, &tele.User{ID: 67890})
+	if len(userOwned.InlineKeyboard) != 3 {
+		t.Fatalf("user owned rows = %d, want 3", len(userOwned.InlineKeyboard))
+	}
+	if userOwned.InlineKeyboard[0][0].Unique != CB_DN_WHOLE ||
+		userOwned.InlineKeyboard[1][0].URL != cloneBotURL ||
+		userOwned.InlineKeyboard[2][0].Unique != CB_MANAGE {
+		t.Fatalf("unexpected user owned buttons: %+v", userOwned.InlineKeyboard)
+	}
+}
+
+func TestStickerSetURL(t *testing.T) {
+	if got := stickerSetURL("my_pack_by_bot", false); got != "https://t.me/addstickers/my_pack_by_bot" {
+		t.Fatalf("regular URL = %q", got)
+	}
+	if got := stickerSetURL("my_emoji_by_bot", true); got != "https://t.me/addemoji/my_emoji_by_bot" {
+		t.Fatalf("custom emoji URL = %q", got)
+	}
+}

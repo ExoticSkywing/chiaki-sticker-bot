@@ -20,15 +20,26 @@ type progressEditor struct {
 	// logic is testable without a bot.
 	edit func(text string) error
 
+	// interval overrides progressEditInterval when positive (used by tests).
+	interval time.Duration
+	// async moves throttled set() edits off the caller's goroutine so Telegram
+	// editMessageText latency does not block sticker commits.
+	async bool
+
 	mu         sync.Mutex
 	lastText   string
 	lastSent   time.Time
 	pending    string
 	hasPending bool
+	flushing   bool
+	closed     bool
+	wakeCh     chan struct{}
+	stopCh     chan struct{}
 
-	// sendMu keeps concurrent flushes (heartbeat goroutine vs main flow) from
-	// racing each other into out-of-order edits.
+	// sendMu keeps concurrent flushes (async worker, heartbeat, terminal setNow)
+	// from racing each other into out-of-order edits.
 	sendMu sync.Mutex
+	wg     sync.WaitGroup
 }
 
 func newProgressEditor(originalText string, teleMsg *tele.Message, c tele.Context) *progressEditor {
@@ -36,6 +47,7 @@ func newProgressEditor(originalText string, teleMsg *tele.Message, c tele.Contex
 		edit: func(text string) error {
 			return editProgressMsg(0, 0, text, originalText, teleMsg, c)
 		},
+		async: true,
 	}
 }
 
@@ -143,18 +155,127 @@ func (n *mediaProcessingNotice) stop(finalText string) {
 	})
 }
 
-// set records the newest progress text and sends it if the throttle window is
-// open; otherwise it stays pending until the next set or flush.
-func (p *progressEditor) set(text string) {
-	p.record(text)
-	p.send(false)
+func (p *progressEditor) editInterval() time.Duration {
+	if p.interval > 0 {
+		return p.interval
+	}
+	return progressEditInterval
 }
 
-// setNow bypasses the throttle. For terminal states (last sticker, success),
-// where losing the update would leave a permanently wrong message on screen.
+func (p *progressEditor) ensureChannelsLocked() {
+	if p.wakeCh == nil {
+		p.wakeCh = make(chan struct{}, 1)
+	}
+	if p.stopCh == nil {
+		p.stopCh = make(chan struct{})
+	}
+}
+
+func (p *progressEditor) signalWakeLocked() {
+	if p.wakeCh == nil {
+		return
+	}
+	select {
+	case p.wakeCh <- struct{}{}:
+	default:
+	}
+}
+
+// set records the newest progress text and sends it if the throttle window is
+// open; otherwise it stays pending until the next set or flush. In async mode,
+// set never blocks on Telegram editMessageText latency.
+func (p *progressEditor) set(text string) {
+	if !p.async {
+		p.record(text)
+		p.send(false)
+		return
+	}
+
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return
+	}
+	p.ensureChannelsLocked()
+	p.pending = text
+	p.hasPending = true
+	if !p.flushing {
+		p.flushing = true
+		p.wg.Add(1)
+		go p.runAsyncFlush()
+	}
+	p.signalWakeLocked()
+	p.mu.Unlock()
+}
+
+// setNow bypasses the throttle and completes synchronously. For terminal states
+// (last sticker, success), where losing the update or delivering it out of
+// order would leave a permanently wrong message on screen.
 func (p *progressEditor) setNow(text string) {
-	p.record(text)
-	p.send(true)
+	p.sendMu.Lock()
+	defer p.sendMu.Unlock()
+
+	p.mu.Lock()
+	p.pending = text
+	p.hasPending = true
+	p.signalWakeLocked()
+	p.mu.Unlock()
+
+	p.sendLocked(true)
+}
+
+// close stops any pending async throttle wait and waits for an in-flight edit
+// to finish so no background goroutine leaks after a session completes.
+func (p *progressEditor) close() {
+	p.mu.Lock()
+	if !p.closed {
+		p.closed = true
+		if p.stopCh != nil {
+			close(p.stopCh)
+		}
+	}
+	p.mu.Unlock()
+	p.wg.Wait()
+}
+
+func (p *progressEditor) runAsyncFlush() {
+	defer p.wg.Done()
+	for {
+		p.mu.Lock()
+		if p.closed || !p.hasPending {
+			p.flushing = false
+			p.mu.Unlock()
+			return
+		}
+		if p.pending == p.lastText {
+			p.hasPending = false
+			p.flushing = false
+			p.mu.Unlock()
+			return
+		}
+		wait := p.editInterval() - time.Since(p.lastSent)
+		wakeCh := p.wakeCh
+		stopCh := p.stopCh
+		p.mu.Unlock()
+
+		if wait > 0 {
+			timer := time.NewTimer(wait)
+			select {
+			case <-stopCh:
+				timer.Stop()
+				p.mu.Lock()
+				p.flushing = false
+				p.mu.Unlock()
+				return
+			case <-wakeCh:
+				timer.Stop()
+				continue
+			case <-timer.C:
+			}
+		}
+
+		p.send(false)
+	}
 }
 
 func (p *progressEditor) record(text string) {
@@ -165,6 +286,12 @@ func (p *progressEditor) record(text string) {
 }
 
 func (p *progressEditor) send(force bool) {
+	p.sendMu.Lock()
+	defer p.sendMu.Unlock()
+	p.sendLocked(force)
+}
+
+func (p *progressEditor) sendLocked(force bool) {
 	p.mu.Lock()
 	if !p.hasPending {
 		p.mu.Unlock()
@@ -177,7 +304,7 @@ func (p *progressEditor) send(force bool) {
 		p.mu.Unlock()
 		return
 	}
-	if !force && time.Since(p.lastSent) < progressEditInterval {
+	if !force && time.Since(p.lastSent) < p.editInterval() {
 		p.mu.Unlock()
 		return
 	}
@@ -187,9 +314,7 @@ func (p *progressEditor) send(force bool) {
 	p.lastSent = time.Now()
 	p.mu.Unlock()
 
-	p.sendMu.Lock()
 	err := p.edit(text)
-	p.sendMu.Unlock()
 	if err == nil {
 		return
 	}

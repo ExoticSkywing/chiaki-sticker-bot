@@ -13,6 +13,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf16"
 
 	log "github.com/sirupsen/logrus"
 	"github.com/star-39/moe-sticker-bot/pkg/msbimport"
@@ -149,12 +151,124 @@ func escapeTagMark(s string) string {
 }
 
 func getSIDFromMessage(m *tele.Message) string {
+	if m == nil {
+		return ""
+	}
 	if m.Sticker != nil {
 		return m.Sticker.SetName
 	}
 
 	link := findLink(m.Text)
-	return path.Base(link)
+	if link == "" {
+		return ""
+	}
+	if u, err := url.Parse(link); err == nil && u.Path != "" {
+		return path.Base(strings.TrimSuffix(u.Path, "/"))
+	}
+	return path.Base(strings.TrimSuffix(link, "/"))
+}
+
+func firstCustomEmojiID(m *tele.Message) string {
+	if m == nil {
+		return ""
+	}
+	for _, e := range m.Entities {
+		if e.Type == tele.EntityCustomEmoji && e.CustomEmoji != "" {
+			return e.CustomEmoji
+		}
+	}
+	return ""
+}
+
+// isBareCustomEmojiMessage reports whether a message contains at least one
+// custom emoji entity and no other non-whitespace text. Telegram enlarges a
+// standalone custom emoji to look like a sticker, while delivering it as text.
+func isBareCustomEmojiMessage(m *tele.Message) bool {
+	if m == nil || m.Text == "" || len(m.Entities) == 0 {
+		return false
+	}
+	units := utf16.Encode([]rune(m.Text))
+	covered := make([]bool, len(units))
+	found := false
+	for _, e := range m.Entities {
+		if e.Type != tele.EntityCustomEmoji || e.CustomEmoji == "" {
+			continue
+		}
+		found = true
+		start := e.Offset
+		if start < 0 {
+			start = 0
+		}
+		end := e.Offset + e.Length
+		if end > len(units) {
+			end = len(units)
+		}
+		for i := start; i < end; i++ {
+			covered[i] = true
+		}
+	}
+	if !found {
+		return false
+	}
+	pos := 0
+	for _, r := range m.Text {
+		n := len(utf16.Encode([]rune{r}))
+		if !unicode.IsSpace(r) {
+			for i := 0; i < n && pos+i < len(covered); i++ {
+				if !covered[pos+i] {
+					return false
+				}
+			}
+		}
+		pos += n
+	}
+	return true
+}
+
+func lookupCustomEmojiSticker(bot *tele.Bot, customEmojiID string) (*tele.Sticker, error) {
+	if bot == nil || customEmojiID == "" {
+		return nil, errors.New("custom emoji lookup requires bot and id")
+	}
+	data, err := bot.Raw("getCustomEmojiStickers", map[string][]string{
+		"custom_emoji_ids": {customEmojiID},
+	})
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		Result []tele.Sticker `json:"result"`
+	}
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return nil, err
+	}
+	if len(resp.Result) == 0 {
+		return nil, errors.New("custom emoji sticker not found")
+	}
+	sticker := resp.Result[0]
+	return &sticker, nil
+}
+
+func resolveStickerFromMessage(bot *tele.Bot, m *tele.Message) (*tele.Sticker, error) {
+	if m == nil {
+		return nil, nil
+	}
+	if m.Sticker != nil {
+		return m.Sticker, nil
+	}
+	if id := firstCustomEmojiID(m); id != "" {
+		return lookupCustomEmojiSticker(bot, id)
+	}
+	return nil, nil
+}
+
+func resolveSIDFromMessage(bot *tele.Bot, m *tele.Message) string {
+	if id := getSIDFromMessage(m); id != "" {
+		return id
+	}
+	if s, err := resolveStickerFromMessage(bot, m); err == nil && s != nil {
+		return s.SetName
+	}
+	return ""
 }
 
 func retrieveSSDetails(c tele.Context, id string, sd *StickerData) error {

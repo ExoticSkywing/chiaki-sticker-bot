@@ -15,10 +15,11 @@
 
 当前阶段：
 
-- 贴纸选择菜单克隆入口：`docs/phase-deliveries/2026-08-30-sticker-clone-menu-entry.md`。代码、容器健康检查和真实 Telegram 交互均已验收。
+- 贴纸克隆链路优化与 Custom Emoji / 链接直达：`docs/phase-deliveries/2026-12-17-clone-pipeline-and-custom-emoji.md`。代码、单测、竞态检查、容器健康检查和真实 Telegram 克隆均已验收。
 
 近期已验收阶段：
 
+- 贴纸选择菜单克隆入口：`docs/phase-deliveries/2026-08-30-sticker-clone-menu-entry.md`；
 - `/manage` 标题同步修复：`docs/phase-deliveries/2026-08-28-manage-title-sync.md`；
 - 管理员 Telegram 贴纸包复制：`docs/phase-deliveries/2026-08-28-admin-sticker-clone.md`。
 
@@ -38,6 +39,9 @@
 - 上述上传修复与 TGS 透明 GIF 双线路并存，未替换 `MSB_TGS_GIF_BACKEND=auto` 的 lottie-converter/gifski 优先策略。
 - `/clone` 已加入命令菜单，仅管理员可用；直接复用来源贴纸 `file_id` 创建新包，不下载或转码来源文件。贴纸操作菜单的第二项也可直接启动该流程。
 - 菜单中的克隆按钮按身份分流：管理员在当前 Bot 直接克隆；普通用户看到 Premium 文案并跳转 `@nebuluxe_bot`。
+- 贴纸提交进度条已改为单协程异步刷新（终态 `setNow` 同步保序），并采用动态最小间隔（默认 150ms）与温和退避恢复；`/clone` 跳过准备与转换等待，批量创建支持 `429` 重试、慢 `429` 二分缩批与单张坏图 2 轮止损，遇到源端不可用贴纸时跳过并正常入库、发送预览与跳过序号汇总。默认克隆并发为 `1`（可通过 `MSB_CLONE_CONCURRENCY=1..5` 覆写），每次提交输出 `Sticker set commit summary.` 日志。
+- 直接发送单独的 Custom Emoji（经 `getCustomEmojiStickers` 反查）或 `t.me/addemoji/...` / `t.me/addstickers/...` 链接均可弹出含克隆入口的操作菜单；Custom Emoji 自动生成 `https://t.me/addemoji/<id>` 链接并发送原生预览卡片。
+- `Dockerfile` 默认改为从 BtbN FFmpeg-Builds 的 `latest` 标签拉取 `ffmpeg-master-latest-linux64-lgpl.tar.xz`（保留 `webp_anim` / `libwebp` / `libvpx-vp9` 校验与 build-arg 覆盖）。
 - `/manage` 修改标题成功后，会同步当前会话、`stickers.tg_title` 和 `line.tg_title`，避免管理列表和搜索结果显示旧标题；真实 Telegram 验收已通过。
 
 旧宝塔 host-network 部署的历史记录见阶段交付包，不作为当前部署依据。
@@ -74,6 +78,7 @@ docs/decisions/                   长期决策，可选
 - `2026-08-28-admin-sticker-clone.md`：新增管理员专用 Telegram 贴纸包复制能力，直接复用来源 `file_id`。
 - `2026-08-28-manage-title-sync.md`：修复 `/manage` 修改标题后数据库列表仍显示旧标题的问题。
 - `2026-08-30-sticker-clone-menu-entry.md`：在贴纸选择菜单增加管理员直达 clone、普通用户 Premium 跳转入口。
+- `2026-12-17-clone-pipeline-and-custom-emoji.md`：优化克隆进度条/重试/坏图跳过与耗时日志，支持直接发送 Custom Emoji 或 `t.me/addemoji` / `addstickers` 链接克隆，并修复 `Dockerfile` 过期的 BtbN FFmpeg 链接。
 
 ## 5. 当前待解决问题
 
@@ -88,6 +93,7 @@ docs/decisions/                   长期决策，可选
 - 上传与压缩包处理修复已合并，通过全仓库测试和 MP4 实际转换测试，甲方已完成实际验证并确认结果 OK。
 - Telegram 云端 Bot API 的 20 MB 下载限制已通过独立 Local Bot API 绕开；服务、Webhook、数据库与健康检查均已验证，仍需甲方重发原 45–50 MB ZIP 验证完整下载、解压和 GIF 转换流程。
 - 管理员 `/clone`、贴纸菜单直达入口及 `/manage` 标题同步均已完成真实 Telegram 验收。
+- 克隆链路优化、坏图跳过收尾、Custom Emoji / 链接直达克隆与 `addemoji` 链接适配均已完成真实 Telegram 验收。
 - 后续可补充 smoke test 脚本，自动验证 health、webhook info、commands、WebApp 静态资源。
 
 ## 6. 接棒契约

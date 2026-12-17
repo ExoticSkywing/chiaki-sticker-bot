@@ -108,9 +108,13 @@ func handleNoSession(c tele.Context) error {
 	if c.Callback() != nil && c.Message().ReplyTo != nil {
 		switch c.Callback().Data {
 		case CB_DN_SINGLE:
-			return downloadStickersAndSend(c.Message().ReplyTo.Sticker, "", c)
+			sticker, err := resolveStickerFromMessage(c.Bot(), c.Message().ReplyTo)
+			if err != nil || sticker == nil {
+				return c.Send("Unable to read that sticker. / 无法读取该贴图。")
+			}
+			return downloadStickersAndSend(sticker, "", c)
 		case CB_DN_WHOLE:
-			id := getSIDFromMessage(c.Message().ReplyTo)
+			id := resolveSIDFromMessage(c.Bot(), c.Message().ReplyTo)
 			return downloadStickersAndSend(nil, id, c)
 		case CB_MANAGE:
 			return statePrepareSManage(c)
@@ -132,7 +136,7 @@ func handleNoSession(c tele.Context) error {
 			return downloadLineSToZip(c, ud)
 		case CB_EXPORT_WA:
 			hex := secHex(6)
-			id := getSIDFromMessage(c.Message().ReplyTo)
+			id := resolveSIDFromMessage(c.Bot(), c.Message().ReplyTo)
 			ss, _ := c.Bot().StickerSet(id)
 			go prepareWebAppExportStickers(ss, hex)
 			return sendConfirmExportToWA(c, id, hex)
@@ -150,6 +154,17 @@ func handleNoSession(c tele.Context) error {
 		}
 	}
 
+	// Standalone Telegram Custom Emoji message looks like a sticker in clients,
+	// but arrives as text with a custom_emoji entity.
+	if isBareCustomEmojiMessage(c.Message()) {
+		if s, err := resolveStickerFromMessage(c.Bot(), c.Message()); err == nil && s != nil && s.SetName != "" {
+			if matchUserS(c.Sender().ID, s.SetName) {
+				return sendAskSChoice(c, s.SetName)
+			}
+			return sendAskSDownloadChoice(c, s)
+		}
+	}
+
 	//Animation is MP4 video with no sound.
 	if c.Message().Animation != nil {
 		return downloadGifToZip(c)
@@ -164,7 +179,7 @@ func handleNoSession(c tele.Context) error {
 
 	switch tp {
 	case LINK_TG:
-		if matchUserS(c.Sender().ID, path.Base(link)) {
+		if matchUserS(c.Sender().ID, getSIDFromMessage(c.Message())) {
 			return sendAskTGLinkChoice(c)
 		} else {
 			return sendAskWantSDown(c)
@@ -333,7 +348,7 @@ func statePrepareSManage(c tele.Context) error {
 		return errors.New("unknown error: no reply to")
 	}
 
-	id := getSIDFromMessage(c.Message().ReplyTo)
+	id := resolveSIDFromMessage(c.Bot(), c.Message().ReplyTo)
 	return prepareSManage(c, id, false)
 }
 
@@ -628,7 +643,9 @@ func waitEmojiChoice(c tele.Context) error {
 
 			pText, teleMsg, _ := sendProcessStarted(ud, c, "preparing...")
 			setState(c, ST_PROCESSING)
-			if err := waitImportPreparation(ud, newProgressEditor(pText, teleMsg, c)); err != nil {
+			pe := newProgressEditor(pText, teleMsg, c)
+			defer pe.close()
+			if err := waitImportPreparation(ud, pe); err != nil {
 				return err
 			}
 			ud.commitChans = make([]chan bool, len(ud.stickerData.stickers))
