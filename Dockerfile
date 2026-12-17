@@ -43,13 +43,13 @@ RUN cmake -DCMAKE_BUILD_TYPE=Release -DLOTTIE_MODULE=OFF CMakeLists.txt && cmake
 
 # Stage 5: Fetch a static ffmpeg with the animated WebP demuxer (FFmpeg 9.0+).
 # Debian only packages 5.1 (bookworm) / 7.1 (trixie) / 8.1 (sid), none of which
-# can decode animated WebP at all -- they skip the ANMF chunks. Pinned to a
-# dated autobuild because BtbN publishes no n9.0 release assets yet, so the
-# only 9.x option is a master snapshot.
+# can decode animated WebP at all -- they skip the ANMF chunks. Use BtbN's
+# rolling `latest` tag by default because dated autobuild releases expire after
+# ~14 days and return 404; callers can still pin a specific build via build args.
 FROM debian:bookworm-slim AS ffmpeg-fetcher
 
-ARG FFMPEG_BUILD_TAG=autobuild-2026-08-27-16-45
-ARG FFMPEG_ASSET=ffmpeg-N-126303-g9f35e220ff-linux64-lgpl.tar.xz
+ARG FFMPEG_BUILD_TAG=latest
+ARG FFMPEG_ASSET=ffmpeg-master-latest-linux64-lgpl.tar.xz
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates curl xz-utils \
